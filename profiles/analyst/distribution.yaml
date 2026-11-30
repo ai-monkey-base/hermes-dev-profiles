@@ -1,0 +1,5 @@
+name: analyst
+version: "0.1.0"
+description: Аналитик
+distribution_owned:
+  - SOUL.md

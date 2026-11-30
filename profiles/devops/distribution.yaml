@@ -1,0 +1,5 @@
+name: devops
+version: "0.1.0"
+description: DevOps
+distribution_owned:
+  - SOUL.md

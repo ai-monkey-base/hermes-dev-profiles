@@ -1,0 +1,5 @@
+name: planner
+version: "0.1.0"
+description: Планировщик
+distribution_owned:
+  - SOUL.md

@@ -1,0 +1,5 @@
+name: developer
+version: "0.1.0"
+description: Разработчик
+distribution_owned:
+  - SOUL.md
