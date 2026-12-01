@@ -29,3 +29,21 @@ Git checkout до нужной ревизии и примените измени
 hermes profile update reviewer
 hermes profile info reviewer
 ```
+
+## Разработка в Codex CLI
+
+Запустите `codex` из корня репозитория. При первом открытии подтвердите доверие
+к проекту, чтобы Codex загрузил [проектную конфигурацию MCP](.codex/config.toml).
+
+В `.agents/skills/` доступны `$research`, `$writing-for-agents` и
+`$diagnosing-bugs`. Выбрать навык можно через `/skills`. Снимки навыков взяты
+из [mattpocock/skills](https://github.com/mattpocock/skills/tree/fe3b143d813e0d9f0b22531e4e4c5f239745d643).
+Лицензия хранится [рядом с навыками](.agents/skills/LICENSE-mattpocock).
+
+`context7` ищет публичную документацию Hermes по ID
+`/nousresearch/hermes-agent`, а `openaiDeveloperDocs` ищет документацию
+Codex. Оба сервера подключаются без ключей. Список настроенных серверов
+показывает `codex mcp list`, активные инструменты сессии видны через `/mcp`.
+
+Для PR и CI используйте `gh` с вашей авторизацией в GitHub. Подробнее о
+выборе средств и проверке профилей см. [исследование Codex CLI](docks/codex-cli-tooling-research.md).
