@@ -1,5 +1,9 @@
 name: analyst
-version: "0.1.0"
-description: Аналитик
+version: "0.2.2"
+description: Уточняет требования и передаёт проверяемые критерии приёмки
+hermes_requires: ">=0.23.5"
 distribution_owned:
   - SOUL.md
+  - config.yaml
+  - workflow_team.json
+  - skills/acceptance-criteria

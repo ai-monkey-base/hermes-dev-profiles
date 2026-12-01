@@ -1,24 +1,36 @@
 # Профили Hermes для разработки
 
-Семь профилей Hermes Agent в `profiles/`. Каждый каталог роли содержит
-`distribution.yaml` и `SOUL.md` с названием роли. Поле `distribution_owned`
-перечисляет файлы, которые Hermes устанавливает из дистрибутива.
+В `profiles/` находятся дистрибутивы Hermes Agent. Базовый цикл
+использует `planner`, `developer`, `reviewer` и `tester`. Поле
+`distribution_owned` перечисляет файлы, которые Hermes устанавливает из
+каталога роли. Целевая версия пилота — Hermes v0.23.5.
 
 ## Установка профилей
 
-Команды выполняются из корня репозитория.
+Команды выполняются из корня репозитория. Для пилота используйте отдельный
+`HERMES_HOME` и доверенный тестовый checkout приложения.
 
 ```sh
+export HERMES_HOME="$(mktemp -d)"
 PROFILE_REPO="$(pwd -P)"
 for role in planner analyst architect developer reviewer tester devops; do
-  hermes profile install "$PROFILE_REPO/profiles/$role" || break
+  hermes profile install "$PROFILE_REPO/profiles/$role" --yes || break
 done
 
 hermes profile list
 ```
 
-После локальной настройки модели профиль можно запустить из рабочего
-каталога приложения, например `hermes -p reviewer chat`.
+В каждом установленном профиле настройте доступную модель через
+`hermes -p <role> model`. Для локальной модели Hermes v0.23.5 требует
+фактический контекст сервера от 64 000 токенов. Ревьюер запускается на карточке Kanban с
+поставляемым Hermes навыком `sdlc-review`. Если в пробном профиле его ещё
+нет, восстановите штатную копию.
+
+```sh
+if [ ! -f "$HERMES_HOME/profiles/reviewer/skills/devops/sdlc-review/SKILL.md" ]; then
+  hermes -p reviewer skills reset sdlc-review --restore --yes
+fi
+```
 
 ## Обновление профиля
 
@@ -29,6 +41,217 @@ Git checkout до нужной ревизии и примените измени
 hermes profile update reviewer
 hermes profile info reviewer
 ```
+
+Обычное обновление сохраняет установленный `config.yaml`. Примените новые
+`platform_toolsets.cli` и `skills.write_approval` к локальному конфигу роли,
+сохраняя параметры модели и среды. Для `reviewer` также перенесите
+`skills.auto_load`, `skills.project_discovery` и два хука из
+`profiles/reviewer/config.yaml`. Для полной замены конфига есть
+`hermes profile update reviewer --force-config`. После полной замены заново
+проверьте локальные параметры и доступные инструменты в новой сессии.
+
+## Пилот Kanban
+
+Зафиксируйте версию Hermes, ревизию дистрибутивов и исходный `HEAD` приложения.
+Инициализируйте доску (`hermes kanban init`) и запустите в отдельном терминале
+`hermes gateway run` с тем же `HERMES_HOME`. В терминале оператора перейдите
+в корень тестового приложения. В каждой используемой рабочей копии оператор
+до передачи на ревью закрепляет согласованный доверенный коммит. В примере
+начальный `HEAD` уже проверен владельцем.
+
+```sh
+CHECKOUT="$(pwd -P)"
+TRUSTED_REVIEW_BASE=$(git -C "$CHECKOUT" rev-parse HEAD)
+git -C "$CHECKOUT" update-ref refs/worktree/hermes/review-base "$TRUSTED_REVIEW_BASE"
+hermes kanban create "Проверить лимит выдачи" \
+  --assignee planner --skill plan-delivery --workspace "dir:$CHECKOUT" \
+  --body "Каталог $CHECKOUT. Лимит 0 возвращает пустой результат. Обычный положительный лимит сохраняет поведение. Решение о границах задачи принимает оператор."
+```
+
+Для выделенного worktree закрепите доверенный коммит в этом worktree той же
+командой. Хук `reviewer` сверяет правила рабочего каталога с закреплённой
+версией до запроса к модели и перед одобрением. Если задача меняет сами
+правила проекта, владелец отдельно согласует их и закрепляет доверенный
+коммит с согласованными правилами. Hermes допускает сбой `pre_llm_call`
+без остановки запроса, поэтому проверьте наличие и выполнение хука при
+настройке профиля командой `hermes -p reviewer hooks test pre_llm_call`.
+Срабатывание на изменённых правилах проверяйте на пробной карточке Kanban.
+При одобрении сбой хука блокирует переход.
+
+Следите за карточкой разработки через `hermes kanban show <id>`. После
+одобрения запишите её ID в `DEVELOPMENT_CARD`. Для локального теста возьмите
+абсолютное поле `workspace_path` именно этой карточки и её результат
+`candidate`. При замечании ревьюера та же карточка возвращается разработчику.
+
+```sh
+CHECKOUT=$(hermes kanban show "$DEVELOPMENT_CARD" --json \
+  | jq -er '.task | select(.workspace_kind == "dir") | .workspace_path')
+hermes kanban create "Проверить одобренный лимит выдачи" \
+  --parent "$DEVELOPMENT_CARD" --assignee tester --skill verify-candidate \
+  --workspace "dir:$CHECKOUT" \
+  --body "Сверить одобренный кандидат. Проверить лимит 0 и обычный положительный лимит через публичный интерфейс приложения."
+```
+
+Если копия изменилась после одобрения или одобрение содержит устаревший
+формат кандидата, сохраните заблокированный тест в истории. Оператор
+создаёт связанную карточку для разработчика в том же checkout с исходными
+критериями. Разработчик проверяет текущий diff и назначает ревьюера. После
+одобрения запишите новый ID в `DEVELOPMENT_CARD` и создайте новый тест по
+команде выше. Для новой карточки повторного ревью используйте:
+
+```sh
+hermes kanban create "Повторно проверить изменившийся кандидат" \
+  --parent "$DEVELOPMENT_CARD" --assignee developer --skill implement-change \
+  --workspace "dir:$CHECKOUT" \
+  --body "Возьми критерии исходной карточки разработки. Проверь текущие правки и передай кандидат на повторное ревью."
+```
+
+При функциональном дефекте возьмите ID тестовой карточки и поставьте задачу
+`planner` с `--parent "$TEST_CARD" --skill plan-delivery --workspace "dir:$CHECKOUT"`.
+Укажите критерий и ожидаемый результат исправления. При проблеме среды
+проверьте указанную тестировщиком предпосылку перед продолжением.
+Сценарии проверки пилота приведены в [разделе 8 спецификации](docks/hermes-dev-profiles-implementation-spec.md#8-приёмка-первой-версии).
+
+Перед запуском пилота проверьте доступность выбранной модели. Если карточка
+перестала продвигаться, откройте `hermes kanban show <id>` и проверьте историю
+запусков. Повторы с `rate_limited` идут отдельно от обычного лимита попыток.
+При недоступной модели оператор переводит карточку в `blocked` с причиной и
+возобновляет её после успешного запроса к модели. `--max-runtime` ограничивает
+длительность отдельного запуска карточки.
+
+Для сложной задачи укажите в запросе планировщику, какие требования нужно
+уточнить и от каких из них зависит дизайн. Планировщик создаёт подготовительные
+карточки и итоговый план с зависимостями. Проверьте через `hermes kanban show`,
+что их результаты дошли до карточки разработки.
+
+Если владельцу нужен отчёт о выпуске, задайте `TEST_CARD` с ID прогона и
+создайте связанную карточку. Для задачи с PR укажите его URL в тексте карточки.
+
+```sh
+hermes kanban create "Подготовить сведения о выпуске" \
+  --parent "$DEVELOPMENT_CARD" --parent "$TEST_CARD" \
+  --assignee devops --skill release-readiness --workspace "dir:$CHECKOUT" \
+  --body "По запросу владельца сверить результаты ревью и теста, указать что готово и как откатить изменение."
+```
+
+## Сопровождение дистрибутивов в Hermes
+
+[`profile-maintainer`](profiles/profile-maintainer/distribution.yaml) ведёт
+сопровождение нескольких репозиториев. Для работы передайте ему конкретные
+checkout, исходные ревизии и ожидаемый результат. Он проверяет поставки,
+графы и навыки, затем передаёт дифф и доказательства на независимое ревью.
+
+Из каталога `hermes-template` установите профиль вместе с закреплённым
+`hermes-workflows`.
+
+```sh
+./scripts/install-profiles.sh --repo ../hermes-dev-profiles profile-maintainer
+```
+
+Для отдельной установки используйте штатный `hermes profile install`
+с каталогом `profiles/profile-maintainer` и подключите `hermes-workflows`
+в этом окружении. В настроенной сессии `profile-maintainer` доступны
+`maintain-profile-packages`, `validate-profile-workflows` и
+`evaluate-profile-skills`.
+
+Для аудита запустите [`profile-maintenance-audit`](profiles/profile-maintainer/workflows/library/profile-maintenance-audit.json)
+через `workflow` с `action: run` и `from: profile-maintenance-audit`.
+В `run_context.request` перечислите доступные внутри Hermes каталоги и
+объём проверки. Результат — предложения и свидетельства для владельца.
+
+В этом репозитории есть и проектный навык для `developer`. Запускайте его
+из отдельной ветки или worktree. Штатное доверие применяется к выбранному checkout.
+
+```sh
+hermes -p developer skills trust
+hermes --cli -p developer chat --in "$(pwd -P)"
+```
+
+В чате запустите `/profile-maintenance` и укажите роль и нужное изменение.
+Навык сверяет файлы поставки, проверяет их
+на отдельном пробном профиле и возвращает точный diff для согласования.
+
+## Исполняемый workflow для `analyst`, `planner` и `devops`
+
+Граф [dev-role-handoff](profiles/planner/workflows/library/dev-role-handoff.json)
+поставляется в библиотеку профиля `planner`. Каждый узел содержит инструкцию
+роли и схему результата. `workflow_team.json` в профилях определяет допуск к
+узлам. Переходы и условия заданы в графе.
+
+```mermaid
+flowchart TD
+    analysis["analyst · Формулирует критерии"]
+    plan["planner · Собирает план и проверки"]
+    needs_owner["Вопросы владельцу"]
+    release_gate{"Решение владельца"}
+    plan_only["План готов"]
+    release_readiness["devops · Оценивает готовность кандидата"]
+
+    analysis -->|Критерии и открытые вопросы| plan
+    plan -->|Нужно уточнение| needs_owner
+    plan -->|План готов| release_gate
+    release_gate -->|plan_only| plan_only
+    release_gate -->|check_release| release_readiness
+```
+
+В JSON поле `profile` задаёт исполнителя, `after` — какие узлы должны
+завершиться, `when` — условие запуска, `goal` — инструкцию, а `schema` —
+формат результата. Для запущенного workflow плагин рисует схему из JSON на
+странице Workflows в Hermes Desktop. Эта страница доступна после установки
+[Desktop-компонента плагина](https://github.com/jacobhausler/hermes-workflows/blob/9d84714f00b7afd7fb69fdecc96139b956a6f37f/INSTALL.md#desktop-app-machine).
+
+Для чистой установки выполните одну команду из каталога
+[hermes-template](../hermes-template/docs/usage.md#локальная-установка-профилей-одной-командой).
+
+```sh
+./scripts/install-profiles.sh --repo ../hermes-dev-profiles planner analyst devops
+```
+
+Скрипт установит новые профили и дождётся повторного старта Hermes.
+При установке `planner` Hermes копирует его `config.yaml` и JSON-граф
+из `distribution_owned`. На следующем старте Compose увидит `plugins.enabled`,
+скачает `hermes-workflows` и подготовит Desktop-компонент. Откройте сессию
+`planner` и вызовите `workflow` с `action: library`. Для запуска
+`dev-role-handoff` передайте аргументы ниже.
+
+При обычном `hermes profile update` JSON-граф обновляется, а локальный
+`config.yaml` сохраняется. В ранее установленном `planner` добавьте
+`hermes-workflows` в `plugins.enabled` и `workflows` в список
+`platform_toolsets.cli`, сохранив свои настройки.
+
+Границы задачи, путь к рабочей копии внутри Hermes и известные критерии передаются
+в `request`. Если уже нужна оценка выпуска, добавьте туда же результаты ревью и
+теста одного кандидата, среду, URL PR при наличии и сведения об откате.
+
+```json
+{
+  "action": "run",
+  "from": "dev-role-handoff",
+  "run_context": {
+    "request": "В /opt/data/workspace/app лимит 0 должен давать пустой результат. Положительные лимиты сохраняют поведение."
+  }
+}
+```
+
+`analyst` передаёт критерии узлу `planner`. При открытых вопросах граф
+завершается на плане с вопросами владельцу. При готовом плане владелец отвечает
+на `release_gate` через `workflow` с `action: release`, ID запуска и
+`gate_id: release_gate`. Ответ `plan_only` завершает граф с планом, а
+`check_release` запускает оценку кандидата в `devops`. Реализация, ревью на
+той же карточке и тестирование выполняются по [процессу Kanban](#пилот-kanban).
+
+## Расширения для пилота
+
+Для задач, где нужен поиск по символам и вызовам, подключите CodeGraph v1.6.7
+к одному checkout в установленном профиле `developer`. Конфигурация, команды
+проверки и отключения приведены в [разделе о карте кода](docks/hermes-dev-profiles-implementation-spec.md#карта-кода-для-агентов).
+
+Для существующего GitHub PR используйте карточку `release-readiness` с его
+точным URL. `devops` связывает доступные результаты текущего CI с актуальным
+SHA. Для публичного PR при отсутствии входа в `gh` доступны опубликованные
+проверки через GitHub REST API. Условия для дополнительных MCP, hooks и
+расписаний описаны в
+[разделе 6 спецификации](docks/hermes-dev-profiles-implementation-spec.md#6-когда-добавлять-плагины-mcp-hooks-и-cron).
 
 ## Разработка в Codex CLI
 

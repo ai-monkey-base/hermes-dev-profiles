@@ -1,0 +1,4 @@
+platform_toolsets:
+  cli: [terminal, skills]
+skills:
+  write_approval: true
