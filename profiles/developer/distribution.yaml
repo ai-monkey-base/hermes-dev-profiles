@@ -1,5 +1,5 @@
 name: developer
-version: "0.4.1"
+version: "0.4.2"
 description: Реализует согласованное изменение и передаёт рабочие правки на ревью
 hermes_requires: ">=0.23.5"
 distribution_owned:
@@ -8,3 +8,4 @@ distribution_owned:
   - skills/route-workflows
   - skills/implement-change
   - skills/diagnose-bug
+  - skills/deslop-please

@@ -53,6 +53,27 @@ hermes profile info reviewer
 `hermes profile update reviewer --force-config`. После полной замены заново
 проверьте локальные параметры и доступные инструменты в новой сессии.
 
+### Архитектурный линтер `developer`
+
+Поставка `developer` включает навык `deslop-please` и установщик закреплённого
+[релиза v0.2.0](https://github.com/deterministic-machines/deslop-please/releases/tag/v0.2.0).
+После установки или обновления профиля выполните команды в той же среде,
+где работает его терминал (для локального backend в Docker — внутри контейнера).
+
+```sh
+DEVELOPER_CONFIG=$(hermes -p developer config path) &&
+DESLOP="$(dirname "$DEVELOPER_CONFIG")/skills/deslop-please/scripts/deslop.py" &&
+python3 "$DESLOP" install &&
+python3 "$DESLOP" run --version
+```
+
+Установщик проверяет SHA-256 архива и размещает бинарник только в каталоге
+профиля. Поддерживаются Linux x86_64/arm64 и macOS arm64; сборка Rust не нужна.
+Само обновление профиля ничего не скачивает для линтера. Из корня checkout
+приложения запустите, например, `python3 "$DESLOP" run --lang python`.
+Запуск не обращается к сети. Проверка консультативная, если правила
+приложения не требуют иного; CI профиля не меняется.
+
 ## Пилот Kanban
 
 Зафиксируйте версию Hermes, ревизию дистрибутивов и исходный `HEAD` приложения.
