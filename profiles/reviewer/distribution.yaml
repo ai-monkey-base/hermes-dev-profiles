@@ -1,5 +1,5 @@
 name: reviewer
-version: "0.3.1"
+version: "0.3.2"
 description: Независимо проверяет рабочие правки штатным ревью Hermes Kanban
 hermes_requires: ">=0.23.5"
 distribution_owned:
