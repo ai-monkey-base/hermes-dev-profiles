@@ -7,6 +7,9 @@
 
 ## Установка профилей
 
+Если Hermes работает в Docker, см. [пошаговый гайд по установке и обновлению
+профилей в `hermes-template`](docks/hermes-docker-profile-install-guide.md).
+
 Команды выполняются из корня репозитория. Для пилота используйте отдельный
 `HERMES_HOME` и доверенный тестовый checkout приложения.
 
@@ -78,6 +81,10 @@ hermes kanban create "Проверить лимит выдачи" \
 Срабатывание на изменённых правилах проверяйте на пробной карточке Kanban.
 При одобрении сбой хука блокирует переход.
 
+Если в новом пробном `reviewer` отсутствует встроенный `sdlc-review` и worker
+возвращает `kanban_skills_unavailable`, выполните
+`hermes -p reviewer skills reset sdlc-review` и возобновите ту же карточку.
+
 Следите за карточкой разработки через `hermes kanban show <id>`. После
 одобрения запишите её ID в `DEVELOPMENT_CARD`. Для локального теста возьмите
 абсолютное поле `workspace_path` именно этой карточки и её результат
@@ -136,28 +143,25 @@ hermes kanban create "Подготовить сведения о выпуске"
 
 ## Сопровождение дистрибутивов в Hermes
 
+Пошаговое [руководство по сопровождению в Docker](hermes-profile-maintenance-guide.md)
+охватывает обновление профилей, подключение MCP и плагинов и установку общих
+навыков в `default`.
+
 [`profile-maintainer`](profiles/profile-maintainer/distribution.yaml) ведёт
 сопровождение нескольких репозиториев. Для работы передайте ему конкретные
 checkout, исходные ревизии и ожидаемый результат. Он проверяет поставки,
 графы и навыки, затем передаёт дифф и доказательства на независимое ревью.
 
-Из каталога `hermes-template` установите профиль вместе с закреплённым
-`hermes-workflows`.
-
-```sh
-./scripts/install-profiles.sh --repo ../hermes-dev-profiles profile-maintainer
-```
-
-Для отдельной установки используйте штатный `hermes profile install`
-с каталогом `profiles/profile-maintainer` и подключите `hermes-workflows`
-в этом окружении. В настроенной сессии `profile-maintainer` доступны
+В Docker установите `profile-maintainer` по [гайду](docks/hermes-docker-profile-install-guide.md)
+и подключите `hermes-workflows` по шагу из того же гайда.
+В настроенной сессии `profile-maintainer` доступны
 `maintain-profile-packages`, `validate-profile-workflows` и
 `evaluate-profile-skills`.
 
-Для аудита запустите [`profile-maintenance-audit`](profiles/profile-maintainer/workflows/library/profile-maintenance-audit.json)
-через `workflow` с `action: run` и `from: profile-maintenance-audit`.
-В `run_context.request` перечислите доступные внутри Hermes каталоги и
-объём проверки. Результат — предложения и свидетельства для владельца.
+Для аудита перечислите в обычном сообщении доступные внутри Hermes каталоги,
+профили, навыки или графы и ожидаемый результат. `profile-maintainer` выберет
+[`profile-maintenance-audit`](profiles/profile-maintainer/workflows/library/profile-maintenance-audit.json)
+для подходящего запроса и передаст в граф ваши ограничения.
 
 В этом репозитории есть и проектный навык для `developer`. Запускайте его
 из отдельной ветки или worktree. Штатное доверие применяется к выбранному checkout.
@@ -170,6 +174,46 @@ hermes --cli -p developer chat --in "$(pwd -P)"
 В чате запустите `/profile-maintenance` и укажите роль и нужное изменение.
 Навык сверяет файлы поставки, проверяет их
 на отдельном пробном профиле и возвращает точный diff для согласования.
+
+## Выбор workflow по задаче
+
+Дайте задание обычным текстом в чате профиля или назначьте ему карточку
+Kanban. `route-workflows` проверит библиотеку назначенного профиля и выберет
+граф по назначению, результату и входам. Если нужно решение владельца,
+агент задаст вопрос. Существующий ручной запуск через `/wf` доступен в
+профилях с Workflows.
+
+Чтобы добавить граф, заполните `meta.description`, `meta.tags` и `meta.params`
+в JSON библиотеки и добавьте файл в `distribution_owned`. Для нового профиля
+добавьте правило вызова `route-workflows` в `SOUL.md` и внесите
+`skills/route-workflows` в манифест. Общая инструкция хранится в
+[`shared/route-workflows/SKILL.md`](shared/route-workflows/SKILL.md).
+`python3 scripts/sync-route-workflows.py --write` обновляет копии в поставках,
+запуск без `--write` проверяет совпадение. [Процедура и приёмка](docks/hermes-workflow-routing-design.md)
+
+### Единый вход через `default`
+
+Напишите рабочее задание в чат `default`. Он сверяет каталог установленных
+профилей и их библиотек, выбирает профиль и workflow, затем передаёт исходный
+запрос на карточку Kanban. В ответе указывает ID карточки. По этому ID в чате
+можно узнать состояние и итог. Workflow запускает его профиль-владелец и
+применяет штатные допуски для остальных участников.
+
+Если у исполнителя ещё не настроены модель и провайдер, `default` передаёт
+свои модель и провайдер только в параметры этой карточки Kanban.
+
+Установите точку входа из терминала Hermes Webapp в контейнере `hermes-template`.
+
+```sh
+/opt/hermes/.venv/bin/python \
+  /Users/alfa/IdeaProjects/AI/hermes-dev-profiles/scripts/install-default-routing.py \
+  --home /opt/data
+hermes -p default skills list --enabled-only
+```
+
+Откройте новый чат `default`. Для выбора используются фактически установленные
+версии профилей и их графов. После добавления графа в репозитории доставьте его
+в профиль штатным `hermes profile update`.
 
 ## Исполняемый workflow для `analyst`, `planner` и `devops`
 
@@ -199,16 +243,12 @@ flowchart TD
 формат результата. Для запущенного workflow плагин рисует схему из JSON на
 странице Workflows в Hermes Desktop. Эта страница доступна после установки
 [Desktop-компонента плагина](https://github.com/jacobhausler/hermes-workflows/blob/9d84714f00b7afd7fb69fdecc96139b956a6f37f/INSTALL.md#desktop-app-machine).
+В панели отображаются запуски. Сохранённые графы доступны через действие
+`library` инструмента `workflow` в профиле `planner`.
 
-Для чистой установки выполните одну команду из каталога
-[hermes-template](../hermes-template/docs/usage.md#локальная-установка-профилей-одной-командой).
-
-```sh
-./scripts/install-profiles.sh --repo ../hermes-dev-profiles planner analyst devops
-```
-
-Скрипт установит новые профили и дождётся повторного старта Hermes.
-При установке `planner` Hermes копирует его `config.yaml` и JSON-граф
+Установите `planner`, `analyst` и `devops` по [гайду для Docker](docks/hermes-docker-profile-install-guide.md),
+подставляя имя нужной роли в команду установки. При установке `planner`
+Hermes копирует его `config.yaml` и JSON-граф
 из `distribution_owned`. На следующем старте Compose увидит `plugins.enabled`,
 скачает `hermes-workflows` и подготовит Desktop-компонент. Откройте сессию
 `planner` и вызовите `workflow` с `action: library`. Для запуска
