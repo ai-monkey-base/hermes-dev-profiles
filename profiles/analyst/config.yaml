@@ -1,4 +1,6 @@
+plugins:
+  enabled: [hermes-workflows]
 platform_toolsets:
-  cli: [file, skills]
+  cli: [file, skills, workflows]
 skills:
   write_approval: true

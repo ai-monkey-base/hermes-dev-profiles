@@ -10,18 +10,26 @@
 Если Hermes работает в Docker, см. [пошаговый гайд по установке и обновлению
 профилей в `hermes-template`](docks/hermes-docker-profile-install-guide.md).
 
-Команды выполняются из корня репозитория. Для пилота используйте отдельный
-`HERMES_HOME` и доверенный тестовый checkout приложения.
+На Mac выполните из корня репозитория:
 
 ```sh
-export HERMES_HOME="$(mktemp -d)"
-PROFILE_REPO="$(pwd -P)"
-for role in planner analyst architect developer reviewer tester devops; do
-  hermes profile install "$PROFILE_REPO/profiles/$role" --yes || break
-done
-
-hermes profile list
+./scripts/install-profile developer
 ```
+
+Команда устанавливает роль штатным `hermes profile install`, а затем
+устанавливает и включает `hermes-workflows` 1.4.13 для этой роли.
+Подставьте имя любого каталога из `profiles/`. Можно повторить команду для
+роли, установленной из этого checkout, чтобы добавить плагин после сбоя
+загрузки. Существующий профиль и его настройки модели сохраняются.
+
+В новой сессии роли используйте инструмент `workflow` для подготовки и
+валидации графов. Общие определения храните в `workflows/library/`
+дистрибутива и перечисляйте в `distribution_owned`. Передача шагов другим
+ролям выполняется по их разрешениям в `workflow_team.json`.
+
+Для изолированной проверки можно задать отдельный `HERMES_HOME`.
+Обычный `hermes profile install` переносит конфигурацию роли и её файлы.
+Для установки кода плагина используйте команду выше.
 
 В каждом установленном профиле настройте доступную модель через
 `hermes -p <role> model`. Для локальной модели Hermes v0.23.5 требует

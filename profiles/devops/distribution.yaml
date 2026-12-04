@@ -1,5 +1,5 @@
 name: devops
-version: "0.4.3"
+version: "0.4.4"
 description: Собирает сведения о проверках и готовности кандидата к выпуску
 hermes_requires: ">=0.23.5"
 distribution_owned:

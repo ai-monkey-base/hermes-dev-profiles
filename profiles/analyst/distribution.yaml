@@ -1,5 +1,5 @@
 name: analyst
-version: "0.2.3"
+version: "0.2.4"
 description: Уточняет требования и передаёт проверяемые критерии приёмки
 hermes_requires: ">=0.23.5"
 distribution_owned:
