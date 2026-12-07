@@ -77,7 +77,20 @@ def configure(home, settings):
         config.setdefault("skills", {})["project_discovery"] = False
 
     configs["default"].setdefault("kanban", {})["dispatch_in_gateway"] = True
-    intake = configs["orchestrator"]["plugins"]["entries"]["kanban-intake"]
+    orchestrator = configs["orchestrator"]
+    toolsets = orchestrator.setdefault("platform_toolsets", {})
+    for surface in ("cli", "acp", "desktop"):
+        toolsets[surface] = ["kanban-intake"]
+    plugins = orchestrator.setdefault("plugins", {})
+    plugins["enabled"] = sorted(set(plugins.get("enabled", [])) | {"kanban-intake"})
+    plugins["disabled"] = [name for name in plugins.get("disabled", []) if name != "kanban-intake"]
+    skills = orchestrator["skills"]
+    skills["disabled"] = [name for name in skills.get("disabled", []) if name != "route-profile-tasks"]
+    auto_load = skills.setdefault("auto_load", [])
+    if "route-profile-tasks" not in auto_load:
+        auto_load.append("route-profile-tasks")
+    intake = plugins.setdefault("entries", {}).setdefault("kanban-intake", {})
+    intake.setdefault("board", "default")
     intake["workspaces"] = list(resources)
     if multica is not None:
         intake["multica"] = multica

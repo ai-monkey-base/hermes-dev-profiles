@@ -34,8 +34,12 @@ done
 В пробной установке добавьте к сохранённым конфигам следующие параметры.
 Путь должен совпадать с `pwd -P` в корне фактического Git checkout.
 
-- В `orchestrator/config.yaml` заполните
-  `plugins.entries.kanban-intake.board` и `workspaces` из поставки.
+- В `orchestrator/config.yaml` установите `platform_toolsets.cli`, `.acp`
+  и `.desktop` в `[kanban-intake]`. Перенесите `kanban-intake` из
+  `plugins.disabled` в `plugins.enabled`, а `route-profile-tasks` из
+  `skills.disabled` в `skills.auto_load`. В
+  `plugins.entries.kanban-intake` укажите `board: default` и `workspaces`
+  со списком абсолютных путей к пилотным рабочим копиям.
 - В `reviewer/config.yaml` заполните
   `dev_profiles_p0.review_bases` как отображение пути в объект
   `{commit: "<полный доверенный SHA>", rules: ["AGENTS.md"]}`.

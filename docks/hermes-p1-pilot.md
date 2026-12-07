@@ -10,7 +10,8 @@ hermes-workflows 1.4.13 на ревизии `9d84714f00b7afd7fb69fdecc96139b956a
 Обновите адаптер командой `scripts/install-p0-runtime "$P0_ENGINE"` и
 проверьте `--check`. Установите `orchestrator`, `planner`, `analyst`,
 `architect`, `developer`, `reviewer`, `tester` и `devops` из Git-источника.
-Включите hermes-workflows у `planner` и `devops`. Для `analyst` и `architect`
+Настройте [пилотный приём в `orchestrator`](hermes-p0-pilot.md#native)
+и включите hermes-workflows у `planner` и `devops`. Для `analyst` и `architect`
 согласие на участие от `planner` доставляется через `workflow_team.json`.
 Запустите `plugins doctor` из обоих профилей-владельцев и восстановите
 `sdlc-review` в профиле ревьюера штатной командой из P0.

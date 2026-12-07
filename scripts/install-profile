@@ -45,10 +45,6 @@ def main():
     if installed_source != str(source):
         raise SystemExit(f"Profile '{role}' was installed from a different source. Profile unchanged.")
 
-    if role == "orchestrator":
-        hermes(role, "plugins", "doctor", "kanban-intake", "--ci")
-        return
-
     if role not in {"planner", "devops", "profile-maintainer"}:
         return
 

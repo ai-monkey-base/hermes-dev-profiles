@@ -77,6 +77,8 @@ hermes -p analyst plugins doctor "$PLUGIN_NAME" --ci
 
 ## Общие навыки в `default`
 
+Для обычных рабочих поручений откройте [чат `orchestrator` со штатным Kanban](README.md#постановка-задачи-из-чата).
+
 Скопируйте весь каталог навыка, включая скрипты и справки. Ниже `repo` — переменная из первого блока.
 
 ```sh
@@ -87,7 +89,7 @@ cp -R "$repo/shared/$skill/." "$target/"
 hermes -p default skills list --enabled-only | grep "$skill"
 ```
 
-Для выбора workflow других профилей из чата `default` установите `route-profile-tasks` вместе с правилом в `SOUL.md`. В рабочем Compose этот навык уже установлен.
+В прежней схеме маршрутизации из чата `default` выбор workflow выполняет `route-profile-tasks` с правилом в `SOUL.md`.
 
 ```sh
 /opt/hermes/.venv/bin/python "$repo/scripts/install-default-routing.py" --home /opt/data

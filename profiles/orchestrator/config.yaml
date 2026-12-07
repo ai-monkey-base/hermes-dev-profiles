@@ -1,16 +1,12 @@
 platform_toolsets:
-  cli: [kanban-intake]
-  acp: [kanban-intake]
-  desktop: [kanban-intake]
+  cli: [kanban]
+  acp: [kanban]
+  desktop: [kanban]
 plugins:
-  enabled: [kanban-intake]
-  entries:
-    kanban-intake:
-      board: default
-      workspaces: []
+  disabled: [kanban-intake]
 skills:
   project_discovery: false
-  auto_load: [route-profile-tasks]
+  disabled: [route-profile-tasks]
 tools:
   tool_search:
     enabled: "off"
