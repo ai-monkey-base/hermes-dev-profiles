@@ -12,6 +12,14 @@ import tempfile
 PIN = "a6d60eda2aa6d0bf59189a79647ca8e35600a141"
 SOURCE = Path(__file__).resolve().parents[1] / "runtime" / "p0"
 PATCHES = {
+    "hermes_cli/kanban_db_dispatch.py": (
+        "9052d2be17ac584854b72dd56b5355c61bab5b01c6efb8792db5f022f304d0e1",
+        (),
+    ),
+    "tools/kanban_tools_schemas.py": (
+        "8d5f6e95ad3c9b9ce3dcc3654f4817375bd5e096d998593c6b565b6e32d5df5c",
+        (),
+    ),
     "agent/managed_worker.py": (
         "b4548384ead02ee526307728126bb99e8c11ce56a5b491297b3323a9017a126c",
         (
@@ -121,6 +129,248 @@ COMBINED_PATCHES = {
     ),
 }
 
+REVIEW_RETURN_PATCHES = {
+    "tools/kanban_tools_schemas.py": (
+        ('''        )),
+    },
+    ["reason"],
+)
+
+KANBAN_HEARTBEAT_SCHEMA''',
+         '''        )),
+        "criterion_id": _prop("string", "Stable acceptance criterion ID, required for managed P0 review."),
+        "finding_id": _prop("string", "Stable ID of the reproducible problem within the criterion. Reuse it for the same problem."),
+    },
+    ["reason"],
+)
+
+KANBAN_HEARTBEAT_SCHEMA'''),
+    ),
+    "tools/kanban_tools.py": (
+        ('''        ok, detail = kb.request_changes(
+            conn, tid, reason=reason, expected_run_id=_worker_run_id(tid))''',
+         '''        ok, detail = kb.request_changes(
+            conn, tid, reason=reason, expected_run_id=_worker_run_id(tid),
+            p0_finding=(args.get("criterion_id"), args.get("finding_id")))'''),
+    ),
+    "hermes_cli/kanban_db.py": (
+        ('''    conn: sqlite3.Connection, task_id: str, *, reason: str, expected_run_id: Optional[int] = None,
+) -> tuple[bool, Optional[str]]:
+    """Close an active reviewer run''',
+         '''    conn: sqlite3.Connection, task_id: str, *, reason: str, expected_run_id: Optional[int] = None,
+    p0_finding: Optional[tuple] = None,
+) -> tuple[bool, Optional[str]]:
+    """Close an active reviewer run'''),
+        ('''        reviewer = _canonical_assignee(_nonblank_str(task_row["assignee"]))
+
+        new_status = _landing_status_after_parents(conn, task_id)''',
+         '''        reviewer = _canonical_assignee(_nonblank_str(task_row["assignee"]))
+
+        receipt = None
+        if p0_finding is not None:
+            import sys
+            from dev_profiles_p0.review_return import finding_receipt
+            receipt = finding_receipt(conn, sys.modules[__name__], task_id, int(current_run_id),
+                                      p0_finding, reason)
+        question = (receipt or {}).get("owner_question")
+        new_status = "blocked" if question else _landing_status_after_parents(conn, task_id)
+        next_assignee = reviewer if question else implementer'''),
+        ('''            (new_status, implementer, task_id, int(current_run_id)),
+        )
+        if cur.rowcount != 1:
+            return False, "task changed during review handoff"
+        run_id = _end_run(
+            conn, task_id, outcome="changes_requested", status=new_status, summary=reason,
+        )
+        _append_event(
+            conn,
+            task_id,
+            "changes_requested",
+            {
+                "reason": reason,
+                "implementer": implementer,
+                "reviewer": reviewer,
+                "status": new_status,
+            },
+            run_id=run_id,
+        )
+    return True, implementer''',
+         '''            (new_status, next_assignee, task_id, int(current_run_id)),
+        )
+        if cur.rowcount != 1:
+            return False, "task changed during review handoff"
+        run_id = _end_run(conn, task_id, outcome="blocked" if question else "changes_requested",
+                          status=new_status, summary=question or reason)
+        if receipt is not None:
+            from dev_profiles_p0.review_return import EVENT
+            _append_event(conn, task_id, EVENT, receipt, run_id=run_id)
+        if question:
+            conn.execute("UPDATE tasks SET block_kind = 'needs_input', block_recurrences = 1 WHERE id = ?",
+                         (task_id,))
+            _append_event(conn, task_id, "blocked", {
+                "reason": question, "kind": "needs_input", "source_status": "review", "recurrences": 1,
+            }, run_id=run_id)
+            blocked_task = get_task(conn, task_id)
+        else:
+            _append_event(conn, task_id, "changes_requested", {
+                "reason": reason, "implementer": implementer, "reviewer": reviewer, "status": new_status,
+            }, run_id=run_id)
+    if question:
+        _fire_task_hook("kanban_task_blocked", blocked_task, task_id, run_id, reason=question)
+    return True, None if question else implementer'''),
+    ),
+}
+
+REVIEW_BLOCK_PATCHES = {
+    "hermes_cli/kanban_db.py": (
+        ('''        new_status = "blocked" if question else _landing_status_after_parents(conn, task_id)
+        next_assignee = reviewer if question else implementer''',
+         '''        if question:
+            previous = get_task(conn, task_id)
+            new_status, block_event, block_sql, block_params, block_payload = _route_block(
+                "needs_input", question, "review", prev_kind=previous.block_kind,
+                prev_recurrences=previous.block_recurrences or 0)
+        else:
+            new_status = _landing_status_after_parents(conn, task_id)
+        next_assignee = reviewer if question else implementer'''),
+        ('''                          status=new_status, summary=question or reason)''',
+         '''                          status="blocked" if question else new_status, summary=question or reason)'''),
+        ('''            conn.execute("UPDATE tasks SET block_kind = 'needs_input', block_recurrences = 1 WHERE id = ?",
+                         (task_id,))
+            _append_event(conn, task_id, "blocked", {
+                "reason": question, "kind": "needs_input", "source_status": "review", "recurrences": 1,
+            }, run_id=run_id)''',
+         '''            conn.execute(f"UPDATE tasks SET {block_sql} WHERE id = ?", (*block_params, task_id))
+            _append_event(conn, task_id, block_event, block_payload, run_id=run_id)'''),
+    ),
+}
+
+PARALLEL_PATCHES = {
+    "hermes_cli/kanban_db_dispatch.py": (
+        ('    ready_rows = _lane_rows(conn, "ready")',
+         '''    if not dry_run:
+        from dev_profiles_p0.p1.combined import retry_scoped_assemblies
+        retry_scoped_assemblies(conn, _kb)
+    ready_rows = _lane_rows(conn, "ready")'''),
+    ),
+    "hermes_cli/kanban_db.py": (
+        ('''    with write_txn(conn):
+        # Single enforcement point: never ready -> running with an undone''',
+         '''    import sys
+    from dev_profiles_p0.p1 import parallel
+    with parallel.claim_lock(conn, sys.modules[__name__], task_id), write_txn(conn):
+        # Single enforcement point: never ready -> running with an undone'''),
+        ('''        # Close a leaked prior run so the CAS below doesn't strand it.''',
+         '''        if not parallel.prepare_claim(conn, sys.modules[__name__], task_id):
+            return None
+        # Close a leaked prior run so the CAS below doesn't strand it.'''),
+        ('''    with write_txn(conn):
+        if not _parents_satisfied(conn, task_id):
+            demoted = conn.execute(''',
+         '''    import sys
+    from dev_profiles_p0.p1 import parallel
+    with parallel.claim_lock(conn, sys.modules[__name__], task_id), write_txn(conn):
+        if not _parents_satisfied(conn, task_id):
+            demoted = conn.execute('''),
+        ('''        run_id = _claim_and_open_run(
+            conn, task_id, "review",''',
+         '''        if not parallel.prepare_claim(conn, sys.modules[__name__], task_id, reviewing=True):
+            return None
+        run_id = _claim_and_open_run(
+            conn, task_id, "review",'''),
+        ('''    staged_copies: list[Path] = []
+    try:
+        with write_txn(conn):
+            if not _parents_satisfied(conn, task_id):''',
+         '''    staged_copies: list[Path] = []
+    import sys
+    from dev_profiles_p0.p1 import parallel
+    try:
+        with parallel.claim_lock(conn, sys.modules[__name__], task_id), write_txn(conn):
+            if not _parents_satisfied(conn, task_id):'''),
+        ('''            _append_event(conn, task_id, "review_requested", payload, run_id=run_id)
+    except Exception:''',
+         '''            _append_event(conn, task_id, "review_requested", payload, run_id=run_id)
+            parallel.freeze_review(conn, sys.modules[__name__], get_task(conn, task_id))
+    except Exception:'''),
+    ),
+}
+
+WEBAPP_PATCHES = {
+    "plugins/kanban/dashboard/plugin_api.py": (
+        "551b72362a7a2a6d1796a67b3ed556b0d78b6d6b1ba52964ae63a9a213039cf1",
+        (
+            ("APIRouter, File, Form, HTTPException, Query, UploadFile,",
+             "APIRouter, File, Form, HTTPException, Query, Request, UploadFile,"),
+            ('        return {\n            "task": task_d,',
+             '''        from dev_profiles_p0.webapp import candidate_review
+        review = candidate_review(conn, kanban_db, task)
+        return {
+            "p0_candidate_review": review,
+            "task": task_d,'''),
+            ('\n# --- POST /tasks ',
+             '''
+class CandidateApprovalBody(BaseModel):
+    handoff_run_id: int = Field(strict=True, gt=0)
+    candidate_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    evidence: str = Field(min_length=1, max_length=4000)
+
+
+@router.post("/tasks/{task_id}/candidate-approval")
+def approve_candidate(task_id: str, payload: CandidateApprovalBody, request: Request,
+                      board: Optional[str] = Query(None)):
+    from hermes_cli.web_server import _require_token
+    from dev_profiles_p0.webapp import approve_candidate as apply_approval
+
+    _require_token(request)
+    with _board_conn(board) as (board, conn), _map_errors(409, ValueError):
+        _require_task(conn, task_id)
+        apply_approval(conn, kanban_db, task_id, payload.handoff_run_id, payload.candidate_id, payload.evidence)
+        return {"task_id": task_id, "candidate_id": payload.candidate_id}
+
+
+# --- POST /tasks '''),
+        ),
+    ),
+    "apps/desktop/src/plugins/kanban/types.ts": (
+        "4c77960d4455479b24e1cf2ea6faaac292fe4fabf2d95e45d8499b2a9c58e0c1",
+        (('export interface KanbanTaskDetail {\n  task: KanbanTaskFull',
+          '''export interface KanbanTaskDetail {
+  p0_candidate_review?: null | { handoff_run_id: number; candidate_id: string; workspace_path: string }
+  task: KanbanTaskFull'''),),
+    ),
+    "apps/desktop/src/plugins/kanban/api.ts": (
+        "f3e71e9d9b1c01cede1016aa5d26f34fcc44090cd7f99b4a9d9cdc34824ebc40",
+        (('\nexport const createTask = ',
+          '''
+export const approveCandidate = (id: string, handoffRunId: number, candidateId: string, evidence: string) =>
+  nudged(call(withBoard(`/tasks/${id}/candidate-approval`), {
+    method: 'POST',
+    body: { handoff_run_id: handoffRunId, candidate_id: candidateId, evidence }
+  }))
+
+export const createTask = '''),),
+    ),
+    "apps/desktop/src/plugins/kanban/drawer.tsx": (
+        "00fe4735dd3895f7c536f874c47a96c0045c6f20c21137189175637a0b989c4e",
+        (
+            ("import { ModelOverrideField,", "import { CandidateReview } from './p0-candidate-review'\nimport { ModelOverrideField,"),
+            ("                  <DescriptionSection\n",
+             """                  {task.status === 'review' && detail.p0_candidate_review && (
+                    <CandidateReview
+                      key={`${task.id}:${detail.p0_candidate_review.handoff_run_id}:${detail.p0_candidate_review.candidate_id}`}
+                      taskId={task.id}
+                      review={detail.p0_candidate_review}
+                      onApproved={invalidate}
+                    />
+                  )}
+
+                  <DescriptionSection
+"""),
+        ),
+    ),
+}
+
 
 def pinned_file(engine, relative, checksum):
     original = subprocess.check_output(["git", "-C", engine, "show", f"{PIN}:{relative}"])
@@ -138,33 +388,58 @@ def patched(original, relative, replacements):
     return updated.encode()
 
 
-def install(engine, check_only, upstream=None):
+def install(engine, check_only, upstream=None, webapp=False):
     reference = upstream or engine
     head = subprocess.check_output(["git", "-C", reference, "rev-parse", "HEAD"], text=True).strip()
     if head != PIN:
         raise ValueError(f"Use a dedicated Hermes checkout at {PIN}.")
     overlay = engine / "dev_profiles_p0"
+    manifest_path = overlay / "runtime.json"
+    if manifest_path.is_file() and json.loads(manifest_path.read_text()).get("webapp"):
+        webapp = True
+    elif (overlay / "webapp.py").is_file():
+        webapp = True
     updates = {}
     for relative, (checksum, replacements) in PATCHES.items():
         path = engine / relative
         original = pinned_file(reference, relative, checksum)
         p0 = patched(original, relative, replacements)
         p1_overlay = patched(p0, relative, P1_PATCHES.get(relative, ()))
-        expected = patched(p1_overlay, relative, COMBINED_PATCHES.get(relative, ()))
-        if path.is_symlink() or path.read_bytes() not in (original, p0, p1_overlay, expected):
+        combined = patched(p1_overlay, relative, COMBINED_PATCHES.get(relative, ()))
+        review_return = patched(combined, relative, REVIEW_RETURN_PATCHES.get(relative, ()))
+        review_block = patched(review_return, relative, REVIEW_BLOCK_PATCHES.get(relative, ()))
+        expected = patched(review_block, relative, PARALLEL_PATCHES.get(relative, ()))
+        if path.is_symlink() or path.read_bytes() not in (original, p0, p1_overlay, combined,
+                                                          review_return, review_block, expected):
             raise ValueError(f"Preserve the existing changes in {relative}.")
         updates[path] = expected
-    for name in ("__init__.py", "candidate.py"):
+    for name in ("__init__.py", "candidate.py", "review_return.py"):
         updates[overlay / name] = (SOURCE / name).read_bytes()
     p1 = SOURCE.parent / "p1"
     for path in sorted(p1.glob("*.py")):
         updates[overlay / "p1" / path.name] = path.read_bytes()
     for path in sorted((SOURCE.parents[1] / "maps").glob("*.json")):
         updates[overlay / "p1" / "maps" / path.name] = path.read_bytes()
+    if webapp:
+        for relative, (checksum, replacements) in WEBAPP_PATCHES.items():
+            path = engine / relative
+            original = pinned_file(reference, relative, checksum)
+            expected = patched(original, relative, replacements)
+            if path.is_symlink() or path.read_bytes() not in (original, expected):
+                raise ValueError(f"Preserve the existing changes in {relative}.")
+            updates[path] = expected
+        updates[overlay / "webapp.py"] = (SOURCE / "webapp.py").read_bytes()
+        drawer = engine / "apps/desktop/src/plugins/kanban/p0-candidate-review.tsx"
+        component = (SOURCE / "p0-candidate-review.tsx").read_bytes()
+        if drawer.is_file() and drawer.read_bytes() != component:
+            raise ValueError(f"Preserve the existing changes in {drawer.name}.")
+        updates[drawer] = component
     report = {"hermes_commit": PIN, "contract_version": 1,
               "files": {str(path.relative_to(engine)): hashlib.sha256(data).hexdigest()
                         for path, data in updates.items()}}
-    updates[overlay / "runtime.json"] = (json.dumps(report, sort_keys=True) + "\n").encode()
+    if webapp:
+        report["webapp"] = True
+    updates[manifest_path] = (json.dumps(report, sort_keys=True) + "\n").encode()
     if overlay.is_symlink() or any(path.is_symlink() for path in updates):
         raise ValueError("The runtime overlay requires regular files.")
     if check_only:
@@ -196,12 +471,13 @@ if __name__ == "__main__":
     parser.add_argument("engine", type=Path)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--upstream", type=Path, help="Pinned Git checkout used to verify a packaged engine")
+    parser.add_argument("--webapp", action="store_true", help="Include the Kanban Webapp approval action.")
     args = parser.parse_args()
     if args.upstream is not None and not args.check:
         parser.error("--upstream is only supported with --check.")
     try:
         upstream = args.upstream.resolve(strict=True) if args.upstream is not None else None
-        install(args.engine.resolve(strict=True), args.check, upstream)
+        install(args.engine.resolve(strict=True), args.check, upstream, args.webapp)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
     print(f"Hermes P0 runtime v1 verified at {PIN}.")

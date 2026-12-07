@@ -85,6 +85,25 @@ def mapping(root, inputs):
     return index, sorted(paths, key=os.fsencode)
 
 
+def review_file(root, files, value):
+    error = "Use a single file covered by the review candidate."
+    root = Path(root)
+    try:
+        filename = root / value
+        name = relative(filename.relative_to(root).as_posix())
+        target = filename.resolve(strict=True)
+        resolved_name = relative(target.relative_to(root).as_posix())
+    except (OSError, RuntimeError, TypeError, ValueError) as failure:
+        raise ValueError(error) from failure
+    if name not in files or files.get(resolved_name, [None])[0] != "regular":
+        raise ValueError(error)
+    deadline = time.monotonic() + 30
+    for path in dict.fromkeys((name, resolved_name)):
+        if file_entry(root, path, files, deadline, None)[2:] != files[path]:
+            raise ValueError(f"{path} changed since the start of review. Obtain a fresh handoff.")
+    return str(target)
+
+
 def identity(info):
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
@@ -122,7 +141,7 @@ def file_entry(root, name, paths, deadline, index_entry):
     return [name, index_entry, *entry]
 
 
-def snapshot(root, inputs, deadline):
+def snapshot(root, inputs, deadline, for_review=False):
     if time.monotonic() > deadline:
         raise ValueError("Candidate observation timed out.")
     ref = workspace(root)
@@ -130,15 +149,18 @@ def snapshot(root, inputs, deadline):
     index, names = mapping(root, inputs)
     paths = set(names)
     files = [file_entry(Path(root), name, paths, deadline, index.get(name)) for name in names]
-    return {"contract_version": VERSION, "workspace_ref": ref, "head": head, "inputs": inputs,
+    data = {"contract_version": VERSION, "workspace_ref": ref, "head": head, "inputs": inputs,
             "candidate_id": digest([VERSION, ref, head, inputs, files])}
+    if for_review:
+        data["review_files"] = {entry[0]: entry[2:] for entry in files if entry[2] in {"regular", "symlink"}}
+    return data
 
 
-def observe(root, inputs):
+def observe(root, inputs, *, for_review=False):
     inputs = input_paths(inputs)
     deadline = time.monotonic() + 30
-    first = snapshot(root, inputs, deadline)
-    if snapshot(root, inputs, deadline) != first:
+    first = snapshot(root, inputs, deadline, for_review)
+    if snapshot(root, inputs, deadline, for_review) != first:
         raise ValueError("Candidate changed during observation. Capture it again.")
     return first
 

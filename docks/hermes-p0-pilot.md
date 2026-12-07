@@ -79,6 +79,65 @@ turn. В другом чате восстановите квитанцию по 
 ревью. Для утратившего актуальность кандидата оформите новую передачу и
 новую карточку QA, сохранив прежние результаты.
 
+### Повтор замечания с ревью
+
+Обновляйте P0 overlay и поставку `reviewer` вместе. При возврате
+`kanban_request_changes` записывает `criterion_id` и `finding_id`.
+Для того же наблюдаемого дефекта ревьюер переиспользует пару ID.
+Первое появление возвращает карточку разработчику. Повтор той же пары
+записывает вопрос владельцу и переводит карточку в `blocked` с
+`block_kind=needs_input`. Новый дефект того же критерия получает
+новый `finding_id` и проходит штатный возврат.
+
+Сценарии с реальными managed worker можно повторить через
+`tests/p0_review_return_smoke.py` с переменными Python и loopback-
+провайдера из P0 smoke. Укажите внутри `P0_TRIAL` новый путь к Home.
+Скрипт сам создаст каталог и установит нужные профили.
+
+```sh
+HERMES_HOME="$P0_TRIAL/review-return-home" "$P0_PYTHON" -B tests/p0_review_return_smoke.py
+```
+
+### Ручное ревью в Webapp
+
+Подготовьте исходники Hermes с параметром `--webapp` у
+`scripts/install-p0-runtime` и пересоберите штатный Webapp из этого
+checkout.
+
+```sh
+"$P0_PYTHON" scripts/install-p0-runtime "$P0_ENGINE" --webapp
+PYTHONPATH="$P0_ENGINE" "$P0_PYTHON" -m hermes_cli.main webapp --build-only
+```
+
+В карточке на ревью откройте раздел **Candidate review**.
+Сверьте checkout, ID передачи и полный отпечаток кандидата, запишите
+фактическое свидетельство и нажмите **Approve candidate**. Поставьте QA
+штатной командой `scripts/p0 qa`.
+
+Обычный перенос карточки в **Done** записывает завершение без ручного
+одобрения. Допуск QA проверяет событие одобрения и свежие входы кандидата.
+
+В API Kanban поле `p0_candidate_review` в ответе `GET /tasks/{id}`
+показывает доступную для ручного ревью передачу. Запрос
+`POST /tasks/{id}/candidate-approval?board=…` использует штатную
+аутентификацию Dashboard и принимает `handoff_run_id`, `candidate_id`
+и `evidence`. Ответ `200` подтверждает запись одобрения в истории карточки.
+Ответ `409` сообщает о недоступной или устаревшей передаче. Обычные
+операции карточки сохраняют свой контракт.
+
+Для сквозной проверки укажите свежий `P0_TRIAL` с отдельными
+`HERMES_HOME` и `HERMES_INSTALL_STATE_DIR`. Укажите Python и
+loopback-провайдер как в проверке ниже, а в `P0_PLAYWRIGHT` передайте
+абсолютный путь к точке входа модуля Playwright. Если встроенный Chromium
+Playwright недоступен, `P0_CHROMIUM` принимает путь к установленному
+исполняемому файлу браузера.
+
+```sh
+PYTHONPATH="$P0_ENGINE" \
+P0_FAKE_LLM="$P0_ENGINE/tests/fakes/fake_llm_provider.py" \
+  "$P0_PYTHON" -B tests/p0_webapp_smoke.py
+```
+
 ## Compose
 
 В корне поставки есть отдельный `compose.p0.yaml` с закреплённым образом,

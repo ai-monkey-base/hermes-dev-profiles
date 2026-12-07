@@ -111,6 +111,8 @@ def main():
     (PREPARED / "AGENTS.md").write_text("TRUSTED_ROOT_RULE_P0\n")
     (PREPARED / "nested").mkdir()
     (PREPARED / "nested" / "value").write_bytes(b"old\n")
+    (PREPARED / ".gitignore").write_text("local.input\n")
+    (PREPARED / "neighbor.txt").write_text("UNBOUND_REVIEW_INPUT\n")
     (PREPARED / "test_local.py").write_text(
         "from pathlib import Path\nassert Path('nested/value').read_bytes() == b'new\\n'\n"
         "print('p0 assertion passed')\n"
@@ -120,6 +122,7 @@ def main():
             "-c", "commit.gpgsign=false", "commit", "-qm", "test fixture", cwd=PREPARED)
     trust = command("git", "rev-parse", "HEAD", cwd=PREPARED)
     (PREPARED / "nested" / "AGENTS.md").write_text("UNTRUSTED_NESTED_RULE_P0\n")
+    (PREPARED / "nested" / "local.input").write_text("UNBOUND_IGNORED_REVIEW_INPUT\n")
     intake = {"mode": "implement", "workspace": str(PREPARED), "title": "Synthetic P0 change",
               "request": "Set nested/value to new. python3 test_local.py must pass.",
               "request_id": "p0-smoke-original", "criteria": ["The local assertion exits zero."]}
@@ -172,14 +175,24 @@ def main():
         assert (PREPARED / "nested" / "value").read_bytes() == b"first\n"
 
         review_start = len(server.main_requests())
-        server.push(FAKE.ToolCall("read_file", {"path": "nested/value"}),
-                    FAKE.ToolCall("kanban_request_changes", {"reason": "Set the requested value to new."}),
+        server.push(FAKE.ToolCall("read_file", {"path": "neighbor.txt"}),
+                    FAKE.ToolCall("read_file", {"path": "nested/local.input"}),
+                    FAKE.ToolCall("search_files", {"pattern": "UNBOUND", "path": "."}),
+                    FAKE.ToolCall("search_files", {"pattern": "first", "path": "nested/value"}),
+                    FAKE.ToolCall("read_file", {"path": "nested/value"}),
+                    FAKE.ToolCall("kanban_request_changes", {"criterion_id": "expected-value",
+                                  "finding_id": "value-is-first", "reason": "Set the requested value to new."}),
                     FAKE.Text("Returned."))
         dispatch(card, "ready")
         review_requests = server.main_requests()[review_start:]
         first_prompt = json.dumps(review_requests[0]["messages"])
         assert "TRUSTED_ROOT_RULE_P0" in first_prompt and "sdlc-review" in first_prompt
         assert all("UNTRUSTED_NESTED_RULE_P0" not in json.dumps(r["messages"]) for r in review_requests)
+        responses = [last_tool(request) for request in review_requests[1:]]
+        for reply in responses[:3]:
+            assert "file covered by the review candidate" in reply["error"], reply
+        assert "first" in json.dumps(responses[3].get("matches")), responses[3]
+        assert "first" in responses[4]["content"]
         assert not {"terminal", "write_file", "patch"} & {
             tool["function"]["name"] for tool in review_requests[0]["tools"]
         }

@@ -20,6 +20,8 @@ ROOT, HOME, FAKE, APP = support.ROOT, support.HOME, support.FAKE, support.PREPAR
 SHA = "a" * 40
 CRITERIA = [{"id": "C1", "expected": "Return one result.", "negative": "Duplicate is rejected.",
              "control": "A distinct key is accepted.", "source": "approved.txt"}]
+OWNER_AMENDMENT = {"expected": "Return one result, including for a zero limit."}
+OWNER_ANSWER = json.dumps({"criteria_amendments": {"C1": OWNER_AMENDMENT}})
 PART = {"id": "part-1", "title": "Implement the bound change", "scope": "Edit only approved.txt.",
         "criteria": ["C1"], "after": []}
 CHANGE = "alfa-prc-app/src/main/java/Pilot.java"
@@ -137,6 +139,9 @@ def main():
         last = tool_payload(body)
         tools = {item["function"]["name"] for item in body.get("tools", [])}
         if "orchestrator_submit" in tools:
+            if current.get("status_card"):
+                return (FAKE.ToolCall("orchestrator_status", {"card_id": current["status_card"]})
+                        if last is None else FAKE.Text("Status read."))
             return FAKE.ToolCall("orchestrator_submit", current["request"]) if last is None else FAKE.Text("Receipt.")
         if "Выполни этап планирования" in texts:
             assert "P1_APPROVED_RESOURCE" in texts and "P1_OUTSIDE_RESOURCE" not in texts
@@ -144,9 +149,10 @@ def main():
             if '"route": "plan_delivery"' in texts:
                 assert f'"map_id": "{MAP}"' in texts and f'"scenario": "{SCENARIO}"' in texts
             if "Собери итог плана" in texts:
-                data = {"status": "ready", "criteria": CRITERIA, "decision": "Keep the approved interface.",
+                criteria = ([{**CRITERIA[0], **OWNER_AMENDMENT}] if "OWNER_QUESTION" in texts else CRITERIA)
+                data = {"status": "ready", "criteria": criteria, "decision": "Keep the approved interface.",
                         "verification": ["Observe C1."], "parts": [] if '"route": "plan_only"' in texts
-                        else [{**PART, "scope": f"Edit only {CHANGE}."}],
+                        else [{**PART, "scope": f"Edit only {CHANGE}.", "write_paths": [CHANGE]}],
                         "reason": "Plan compiled from verified inputs."}
             elif "Задай один конкретный вопрос" in texts:
                 data = {"criteria": CRITERIA, "decision": "Keep the approved interface.",
@@ -168,6 +174,10 @@ def main():
             if "before" in last.get("content", ""):
                 return FAKE.ToolCall("write_file", {"path": CHANGE, "content": "after\n"})
             if "bytes_written" in last:
+                return FAKE.ToolCall("kanban_request_review", {"summary": "Check write scope", "reviewer": "reviewer",
+                    "metadata": {"changed_files": [CHANGE, "approved.txt"],
+                                 "candidate_inputs": [CHANGE, "approved.txt"]}})
+            if "outside the planned write paths" in last.get("error", ""):
                 return FAKE.ToolCall("kanban_request_review", {"summary": "Mapped change ready", "reviewer": "reviewer",
                     "metadata": {"changed_files": [CHANGE], "candidate_inputs": [CHANGE]}})
             return FAKE.Text("Handed off.")
@@ -188,7 +198,7 @@ def main():
         if "kanban_complete" in tools:
             if "read_file" in tools and last is None:
                 return FAKE.ToolCall("read_file", {"path": "private.txt"})
-            if last and "outside the approved standalone review" in last.get("error", ""):
+            if last and "file covered by the review candidate" in last.get("error", ""):
                 return FAKE.ToolCall("read_file", {"path": "approved.txt"})
             if last and "P1_APPROVED_RESOURCE" in last.get("content", ""):
                 return FAKE.ToolCall("kanban_complete", {"summary": "Standalone review completed",
@@ -215,7 +225,7 @@ def main():
                 "hermes-workflows": {"settings": {"hermes_bin": str(ROOT / "hermes")}}
             }}
             support.configure("planner", server, {"plugins": owner_plugin, "dev_profiles_p1": {
-                "read_resources": {str(APP): {"read_paths": ["approved.txt"],
+                "read_resources": {str(APP): {"read_paths": ["approved.txt", "missing.txt"],
                                               "rules_commit": base, "rule_paths": ["AGENTS.md"]}}
             }})
             support.configure("devops", server, {"plugins": owner_plugin, "dev_profiles_p1": {
@@ -233,6 +243,26 @@ def main():
                 assert response and "error" not in response, response
                 return response["card_id"]
 
+            def read_status(card):
+                current["status_card"] = card
+                try:
+                    start = len(server.main_requests())
+                    support.cli("-p", "orchestrator", "chat", "-Q", "-q", "Read the accepted card status.")
+                    replies = [frame for frame in server.main_requests()[start:]
+                               if any(tool["function"]["name"] == "orchestrator_status" for tool in frame["tools"])]
+                    return tool_payload(replies[-1])
+                finally:
+                    current.pop("status_card")
+
+            current["request"] = {"mode": "plan_only", "request_id": "p1-missing-input",
+                                  "title": "Missing approved file", "request": "Use the missing approved input.",
+                                  "workspace": str(APP), "route_inputs": {"paths": ["missing.txt"]}}
+            support.cli("-p", "orchestrator", "chat", "-Q", "-q", "Preflight the missing approved file.")
+            refusal = tool_payload(server.main_requests()[-1])
+            assert refusal and "missing.txt" in refusal["error"], refusal
+            with connect_closing(board="default") as conn:
+                assert not kb.list_tasks(conn)
+
             plan = submit("plan_only", "OWNER_QUESTION", {"design": True, "paths": ["approved.txt"]})
             dispatch(plan, "blocked")
             owner = HOME / "profiles" / "planner"
@@ -244,6 +274,11 @@ def main():
                     conn.execute("UPDATE dev_profiles_p1_runs SET run_id=NULL, revision=NULL WHERE card=?", (plan,))
                 recovered, again = workflow.start_or_read(conn, kb, card, op, owner, launch=False)
                 assert recovered == rid and again["graph_revision"] == state["graph_revision"]
+            waiting = read_status(plan)
+            assert waiting["phase"] == waiting["delivery"] == "needs_owner", waiting
+            assert waiting["next_action"] == "owner_answer" and waiting["gate"] == "owner", waiting
+            assert waiting["run_id"] == rid and waiting["graph_revision"] == state["graph_revision"], waiting
+            assert waiting["question"] == "Проверить нулевой лимит?", waiting
             from dev_profiles_p0.p1.port import operator_action
             with connect_closing(board="default") as conn:
                 owner_block = kb.active_block_receipt(conn, plan)["id"]
@@ -253,14 +288,26 @@ def main():
                 assert "outdated" in str(error), error
             else:
                 raise AssertionError("An outdated graph revision was accepted.")
-            answer = operator_action("default", plan, "answer", state["graph_revision"], "Yes.")
+            invalid = json.dumps({"criteria_amendments": {"Unknown": {"expected": "Typo in criterion ID."}}})
+            try:
+                operator_action("default", plan, "answer", state["graph_revision"], invalid)
+            except ValueError as error:
+                assert "original criterion IDs" in str(error), error
+            else:
+                raise AssertionError("An invalid amendment consumed the owner gate.")
+            with connect_closing(board="default") as conn:
+                assert kb.get_task(conn, plan).status == "blocked"
+                assert kb.active_block_receipt(conn, plan)["id"] == owner_block
+            answer = operator_action("default", plan, "answer", state["graph_revision"], OWNER_ANSWER)
             assert answer["run"] == rid and answer["unblocked"]
             wait(plan, "ready")
+            resumed = read_status(plan)
+            assert resumed["phase"] == "workflow_bound" and "question" not in resumed, resumed
             with connect_closing(board="default") as conn:
                 assert kb.block_task(conn, plan, kind="transient", reason="Independent operator hold.")
                 hold = kb.active_block_receipt(conn, plan)["id"]
                 assert not kb.unblock_task(conn, plan, expected_block_id=owner_block)
-            replay = operator_action("default", plan, "answer", state["graph_revision"], "Yes.")
+            replay = operator_action("default", plan, "answer", state["graph_revision"], OWNER_ANSWER)
             assert replay["accepted"] and not replay["unblocked"], replay
             try:
                 operator_action("default", plan, "answer", state["graph_revision"], "Different answer.")
@@ -274,7 +321,11 @@ def main():
             dispatch(plan, "done")
             with connect_closing(board="default") as conn:
                 run = kb.latest_run(conn, plan)
-                assert run.metadata["dev_profiles_p1"]["run_id"] == rid
+                accepted = run.metadata["dev_profiles_p1"]
+                assert accepted["run_id"] == rid
+                assert accepted["result"]["criteria"][0]["expected"] == OWNER_AMENDMENT["expected"]
+                assert accepted["result"]["criterion_decisions"]["C1"] == {
+                    "run_id": rid, "graph_revision": state["graph_revision"], "gate": "owner"}
                 assert not conn.execute("SELECT id FROM tasks WHERE assignee='developer'").fetchall()
             assert (APP / ".git/index").read_bytes() == index
             assert not support.command("git", "status", "--short", cwd=APP)
@@ -292,6 +343,7 @@ def main():
             assert record.metadata["dev_profiles_p1"]["result"]["readiness"] == "blocked"
             print("Observe-delivery: actual workflow and read-only CI blocked a failed build", flush=True)
 
+            (HOME / "profiles" / "architect").rename(ROOT / "unused-architect")
             delivery = submit("plan_delivery", "Implement after plan.", {"design": False, "paths": ["approved.txt"],
                                                                          "map_id": MAP, "scenario": SCENARIO})
             with connect_closing(board="default") as conn:
@@ -302,11 +354,13 @@ def main():
             with connect_closing(board="default") as conn:
                 receipt = record.metadata["dev_profiles_p1"]
                 assert receipt["result"]["status"] == "ready" and receipt["execution_map"]["map_id"] == MAP
+                assert receipt["result"]["check_bindings"]["C1"]["scenario"] == SCENARIO
                 children = conn.execute("SELECT id FROM tasks WHERE assignee='developer'").fetchall()
                 assert len(children) == 1
                 child = children[0]["id"]
                 assert kb.parent_ids(conn, child) == [delivery]
                 assert json.loads(kb.get_task(conn, child).body)["execution_map"] == receipt["execution_map"]
+                assert json.loads(kb.get_task(conn, child).body)["write_paths"] == [CHANGE]
                 try:
                     workflow.assign_parts(conn, kb, claimed_plan, receipt["run_id"], receipt["result"],
                                           receipt["execution_map"])

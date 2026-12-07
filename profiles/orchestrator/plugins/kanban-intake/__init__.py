@@ -193,6 +193,8 @@ def submit(args, session_id):
         roles = (assignee, "reviewer", "tester") if mode == "implement" else (assignee,)
         if mode in {"plan_only", "plan_delivery"}:
             roles = (*roles, "analyst", *(("architect",) if options.get("design") else ()))
+        if mode == "plan_delivery":
+            roles = (*roles, "developer", "reviewer", "tester")
         for role in roles:
             if not (get_profile_dir(role) / "config.yaml").is_file():
                 raise ValueError(f"Install the {role} profile.")
@@ -243,10 +245,10 @@ def status(args, session_id):
             result.update(implementation_status(conn, saved["card_id"]))
         elif run and isinstance(run.metadata, dict) and "dev_profiles_p1" in run.metadata:
             result["workflow"] = run.metadata["dev_profiles_p1"]
-        if saved["mode"] == "plan_delivery":
-            from dev_profiles_p0.p1.workflow import delivery_progress
+        if saved["mode"] in {"plan_only", "plan_delivery"}:
+            from dev_profiles_p0.p1.port import planning_status
 
-            result.update(delivery_progress(conn, kb, saved["card_id"], result.get("workflow")))
+            result.update(planning_status(conn, kb, saved["card_id"], saved["mode"], result.get("workflow")))
         return result
 
 

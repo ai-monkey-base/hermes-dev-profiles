@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from . import workflow
+from . import planning, workflow
 
 
 EVENT = "dev_profiles_p1_combined"
@@ -116,11 +116,11 @@ def visible_changes(candidate, root, proofs):
     return sorted(names)
 
 
-def capture(conn, kb, plan_id):
+def capture(conn, kb, plan_id, *, accepted=None):
     from dev_profiles_p0 import candidate, operator_review_config
     from .verification import snapshot
 
-    plan, receipt = accepted_plan(conn, kb, plan_id)
+    plan, receipt = accepted or accepted_plan(conn, kb, plan_id)
     result = receipt["result"]
     parts = workflow.bound_parts(conn, kb, plan, receipt)
     if len(parts) < 2:
@@ -132,9 +132,14 @@ def capture(conn, kb, plan_id):
     data = {**candidate.observe(root, inputs), "rules_ref": rules}
     if receipt.get("execution_map") is not None:
         data["mapped_candidate"] = snapshot(receipt["execution_map"])
-    return {"plan": plan.id, "workflow_run_id": receipt["run_id"], "graph_revision": receipt["graph_revision"],
-            "parts": proofs, "criteria": result["criteria"], "candidate": data,
-            "changed_files": visible_changes(candidate, root, proofs)}
+    binding = {"plan": plan.id, "workflow_run_id": receipt["run_id"], "graph_revision": receipt["graph_revision"],
+               "parts": proofs, "criteria": result["criteria"], "candidate": data,
+               "changed_files": visible_changes(candidate, root, proofs)}
+    if "check_bindings" in result:
+        binding["check_bindings"] = result["check_bindings"]
+    if result.get("plan_contract") == planning.SCOPED_VERSION:
+        binding["plan_contract"] = planning.SCOPED_VERSION
+    return binding
 
 
 def key(binding):
@@ -169,8 +174,16 @@ def current(conn, kb, task, binding):
 
 
 def enqueue(conn, kb, plan_id):
-    with kb.write_txn(conn, allow_nested=True):
-        binding = capture(conn, kb, plan_id)
+    from . import parallel
+
+    plan, _ = accepted_plan(conn, kb, plan_id)
+    with parallel.lock(kb, plan.workspace_path), kb.write_txn(conn, allow_nested=True):
+        admitted = accepted_plan(conn, kb, plan_id)
+        plan, receipt = admitted
+        if (receipt["result"].get("plan_contract") == planning.SCOPED_VERSION
+                and parallel.active_writes(conn, kb, plan.workspace_path)):
+            raise ValueError("Combined verification waits for the current checkout writers.")
+        binding = capture(conn, kb, plan_id, accepted=admitted)
         task = locate(conn, kb, binding)
         if task is None:
             data = binding["candidate"]
@@ -187,6 +200,37 @@ def enqueue(conn, kb, plan_id):
                 "candidate_id": binding["candidate"]["candidate_id"], "reused": task is not None}
 
 
+def retry_scoped_assemblies(conn, kb):
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                    "AND name='dev_profiles_p3_close_intake'").fetchone():
+        return
+    rows = conn.execute(
+        """SELECT DISTINCT t.id FROM tasks t
+           JOIN task_events e ON e.task_id=t.id AND e.kind='dev_profiles_p0_started'
+           WHERE t.status='done' AND t.assignee='planner'
+             AND EXISTS (SELECT 1 FROM task_links d JOIN tasks p ON p.id=d.child_id
+                         WHERE d.parent_id=t.id AND p.idempotency_key LIKE 'p1-part:%')
+             AND NOT EXISTS (
+                 SELECT 1 FROM task_links d JOIN tasks p ON p.id=d.child_id
+                 WHERE d.parent_id=t.id AND p.idempotency_key LIKE 'p1-part:%'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM task_links q JOIN tasks qa ON qa.id=q.child_id
+                       WHERE q.parent_id=p.id AND qa.status='done' AND qa.assignee='tester'))
+             AND NOT EXISTS (SELECT 1 FROM tasks a
+                             WHERE a.idempotency_key LIKE 'p1-combined:' || t.id || ':%'
+                               AND a.status<>'archived')"""
+    ).fetchall()
+    for row in rows:
+        plan_id = row["id"]
+        try:
+            _, receipt = accepted_plan(conn, kb, plan_id)
+            result = receipt["result"]
+            if result.get("plan_contract") == planning.SCOPED_VERSION and len(result["parts"]) >= 2:
+                enqueue(conn, kb, plan_id)
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, sqlite3.Error):
+            continue
+
+
 def after_qa(conn, kb, task_id, run_id):
     qa = kb.get_task(conn, task_id)
     run = kb.latest_run(conn, task_id)
@@ -201,6 +245,10 @@ def after_qa(conn, kb, task_id, run_id):
     for plan_id in kb.parent_ids(conn, parent):
         operation = workflow.route(conn, plan_id)
         if operation is None or operation["mode"] != "plan_delivery":
+            continue
+        if json.loads(operation["inputs"]).get("plan_contract") == planning.SCOPED_VERSION:
+            # Managed workers are pinned to one board. The dispatcher can see the
+            # other boards sharing this checkout and admits the combined candidate.
             continue
         try:
             enqueue(conn, kb, plan_id)

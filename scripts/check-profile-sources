@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Verify profile distributions and unit tests from one committed Git revision."""
+
+import argparse
+import operator
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+HERMES_VERSION = (0, 23, 6)
+VERSION_COMPARISONS = {">=": operator.ge, "<=": operator.le, "==": operator.eq,
+                       "!=": operator.ne, ">": operator.gt, "<": operator.lt}
+RUN_TESTS = """import sys
+import unittest
+
+suite = unittest.defaultTestLoader.discover("tests")
+result = unittest.TextTestRunner().run(suite)
+if not result.testsRun:
+    print("No unit tests were collected.", file=sys.stderr)
+sys.exit(not result.testsRun or not result.wasSuccessful())
+"""
+
+
+def git(*args):
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(ROOT), *args], env=env)
+
+
+def extract_source(revision, destination):
+    entries = git("ls-tree", "-r", "-z", "--full-tree", revision)
+    links = []
+    expected = set()
+    for record in entries.split(b"\0"):
+        if not record:
+            continue
+        header, name = record.split(b"\t", 1)
+        mode, kind, object_id = header.split()
+        relative = PurePosixPath(os.fsdecode(name))
+        if "__pycache__" in relative.parts or relative.suffix == ".pyc":
+            continue
+        if not relative.parts or relative.is_absolute() or any(
+            part == ".." or part.casefold() == ".git" for part in relative.parts
+        ):
+            raise ValueError(f"Invalid source tree path: {relative}")
+        if kind != b"blob" or mode not in {b"100644", b"100755", b"120000"}:
+            raise ValueError(f"Unsupported source tree entry: {relative}")
+        path = destination.joinpath(*relative.parts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = git("cat-file", "blob", object_id.decode("ascii"))
+        if mode == b"120000":
+            links.append((path, os.fsdecode(data)))
+        else:
+            with path.open("xb") as stream:
+                stream.write(data)
+            path.chmod(0o755 if mode == b"100755" else 0o644)
+        expected.add(relative.as_posix())
+    for path, target in links:
+        if Path(target).is_absolute():
+            raise ValueError(f"Absolute link in source tree: {path.relative_to(destination)}")
+        path.symlink_to(target)
+    for path, _ in links:
+        if not path.resolve().is_relative_to(destination):
+            raise ValueError(f"Link leaves the source snapshot: {path.relative_to(destination)}")
+    actual = {path.relative_to(destination).as_posix() for path in destination.rglob("*")
+              if path.is_file() or path.is_symlink()}
+    if actual != expected:
+        raise ValueError("This filesystem cannot represent all paths in the selected Git tree.")
+
+
+def check_hermes_requirement(label, requirement):
+    if requirement is None:
+        return
+    if not isinstance(requirement, str):
+        raise ValueError(f"{label}: hermes_requires must be a version constraint.")
+    if not requirement.strip():
+        return
+    match = re.fullmatch(r"\s*(>=|<=|==|!=|>|<)?\s*v?(\d+(?:\.\d+){0,2})(?:[-+][\w.+-]+)?\s*",
+                         requirement)
+    if not match:
+        raise ValueError(f"{label}: invalid hermes_requires: {requirement!r}.")
+    operation, version = match.groups()
+    numbers = tuple(int(part) for part in version.split("."))
+    target = numbers + (0,) * (3 - len(numbers))
+    if not VERSION_COMPARISONS[operation or ">="](HERMES_VERSION, target):
+        current = ".".join(map(str, HERMES_VERSION))
+        raise ValueError(f"{label}: hermes_requires {requirement!r} excludes Hermes {current}.")
+
+
+def check_manifests(source):
+    from ruamel.yaml import YAML
+    from ruamel.yaml.error import YAMLError
+
+    yaml = YAML(typ="safe")
+    roles = sorted(path for path in (source / "profiles").iterdir() if path.is_dir())
+    if not roles:
+        raise ValueError("No profile distributions found in profiles/.")
+    for role in roles:
+        manifest_path = role / "distribution.yaml"
+        label = f"profiles/{role.name}/distribution.yaml"
+        if role.is_symlink() or not manifest_path.is_file() or manifest_path.is_symlink():
+            raise ValueError(f"{label}: expected a manifest file in the role directory.")
+        try:
+            manifest = yaml.load(manifest_path.read_text(encoding="utf-8-sig"))
+        except YAMLError as error:
+            raise ValueError(f"{label}: invalid YAML: {error}") from error
+        if not isinstance(manifest, dict) or manifest.get("name") != role.name:
+            raise ValueError(f"{label}: name must match the role directory.")
+        version = manifest.get("version")
+        if not isinstance(version, str) or not version.strip():
+            raise ValueError(f"{label}: version must be a non-empty string.")
+        check_hermes_requirement(label, manifest.get("hermes_requires", ""))
+        environment = manifest.get("env_requires") or []
+        if not isinstance(environment, list) or any(
+            not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"].strip()
+            for entry in environment
+        ):
+            raise ValueError(f"{label}: env_requires must list named environment entries.")
+        owned = manifest.get("distribution_owned")
+        if not isinstance(owned, list) or not owned:
+            raise ValueError(f"{label}: distribution_owned must be a non-empty list.")
+        seen = set()
+        for item in owned:
+            if not isinstance(item, str) or not item or "\\" in item or "\0" in item:
+                raise ValueError(f"{label}: expected a relative distribution_owned path.")
+            path = PurePosixPath(item)
+            if path == PurePosixPath(".") or path.is_absolute() or ".." in path.parts:
+                raise ValueError(f"{label}: distribution_owned path must stay in the role: {item!r}.")
+            if path in seen:
+                raise ValueError(f"{label}: duplicate distribution_owned path {item!r}.")
+            seen.add(path)
+            target = role.joinpath(*path.parts)
+            if not target.exists():
+                raise ValueError(f"{label}: distribution_owned path missing: {item!r}.")
+            members = [target, *target.rglob("*")] if target.is_dir() else [target]
+            if any(not entry.exists() or not entry.resolve().is_relative_to(role) for entry in members):
+                raise ValueError(f"{label}: distribution_owned path has a missing or external target: {item!r}.")
+    return len(roles)
+
+
+def main():
+    sys.dont_write_bytecode = True
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("revision", help="Commit, branch or tag to verify")
+    args = parser.parse_args()
+    try:
+        revision = git("rev-parse", "--verify", "--end-of-options", f"{args.revision}^{{commit}}").decode().strip()
+        with TemporaryDirectory(prefix="hermes-profile-check-") as directory:
+            source = Path(directory).resolve()
+            extract_source(revision, source)
+            count = check_manifests(source)
+            print(f"{revision}: verified {count} distribution manifests and their owned paths.", flush=True)
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("PYTHON", "GIT_"))}
+            env.update(PYTHONDONTWRITEBYTECODE="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            return subprocess.run([sys.executable, "-B", "-c", RUN_TESTS], cwd=source, env=env).returncode
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

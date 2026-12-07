@@ -43,6 +43,7 @@ def review_handoff(conn, kb, task):
          and "owner_admitted" in events and isinstance(data, dict)
          and data.get("contract_version") == candidate.VERSION and data.get("handoff_run_id") == run.id,
          "The latest developer handoff lacks managed candidate provenance.")
+    need(not data.get("pending_review"), "Review waits for the planned verification inputs to stabilize.")
     need(task.workspace_kind == "dir" and data["workspace_ref"]["path"] == task.workspace_path,
          "The handoff workspace differs from the card workspace.")
     assembly = combined.assignment(conn, kb, task)
@@ -78,8 +79,9 @@ def approval(conn, kb, parent):
     return handoff, data, run
 
 
-def unchanged(root, expected):
-    fresh = candidate.observe(root, expected["inputs"])
+def unchanged(root, expected, *, for_review=False):
+    fresh = candidate.observe(root, expected["inputs"], for_review=for_review)
+    review_files = fresh.pop("review_files", None)
     need(all(expected.get(key) == value for key, value in fresh.items()),
          "Candidate changed in the approved checkout. Obtain a fresh handoff and review.")
     if "mapped_candidate" in expected:
@@ -88,6 +90,7 @@ def unchanged(root, expected):
         mapped = expected["mapped_candidate"]
         binding = {key: value for key, value in mapped.items() if key != "candidate_id"}
         need(snapshot(binding) == mapped, "Inputs of the assigned verification map changed. Obtain a fresh review.")
+    return review_files
 
 
 def qa_admission(conn, kb, task):
@@ -220,7 +223,7 @@ def manual_metadata(conn, kb, task, handoff_run, candidate_id, operator):
 def _launch(frame, policy, context):
     from hermes_cli import kanban_db as kb
     from tools.toolsets import TOOLSETS
-    from .p1 import combined, workflow
+    from .p1 import combined, parallel, workflow
 
     role = context["profile"]
     root = context["workspace"]
@@ -257,6 +260,14 @@ def _launch(frame, policy, context):
             toolsets = ["dev-profiles-assemble"]
         elif role in P1_OWNERS and operation is not None:
             toolsets = ["p1-delivery", "kanban"]
+        elif role == "developer" and (scope := parallel.part_scope(conn, kb, task.id)):
+            TOOLSETS["dev-profiles-scoped-edit"] = {"tools": sorted(SCOPED_EDIT_TOOLS)}
+            toolsets = ["dev-profiles-scoped-edit"]
+            instructions = ("Правь только write_paths из утверждённой области. Передай кандидата на ревью "
+                            "с кандидатными входами внутри verification_paths. Если другие части ещё меняют "
+                            "эти входы, карточка подождёт в очереди ревью.\n\n"
+                            + json.dumps({key: scope[key] for key in ("write_paths", "verification_paths")},
+                                         ensure_ascii=False))
         elif role == "reviewer":
             ref, rules = candidate.rules(root, policy.config())
             need(any((Path(frame["home"]) / "skills").glob("**/sdlc-review/SKILL.md")),
@@ -264,11 +275,15 @@ def _launch(frame, policy, context):
             if kb._retry_status_for_run(conn, task.id, context["run_id"]) == "review":
                 data = review_handoff(conn, kb, task)
                 need(data["rules_ref"] == ref, "Review baseline changed after the developer handoff.")
-                unchanged(root, data)
+                review_files = unchanged(root, data, for_review=True)
             elif operation is not None and operation["mode"] == "review_only":
                 inputs = json.loads(operation["inputs"])["paths"]
-                data = {"standalone_candidate": candidate.observe(root, inputs)}
-            data = {**data, "rules_ref": ref}
+                standalone = candidate.observe(root, inputs, for_review=True)
+                review_files = standalone.pop("review_files")
+                data = {"standalone_candidate": standalone}
+            else:
+                raise ValueError("Review requires a developer handoff or an admitted standalone review.")
+            data = {**data, "rules_ref": ref, "review_files": review_files}
             instructions = "\n\n".join(f"Доверенные правила {path} из {ref['commit']}\n{text}"
                                          for path, text in rules)
             TOOLSETS["dev-profiles-review"] = {"tools": ["read_file", "search_files", "skill_view"]}
@@ -278,6 +293,9 @@ def _launch(frame, policy, context):
             toolsets = ["terminal", "kanban"]
     return data, instructions, toolsets, (role == "reviewer" or (role == "developer" and assembly is not None)
                                          or (role in P1_OWNERS and operation is not None))
+
+
+_review_files = None
 
 
 def managed_launch(frame, policy):
@@ -307,6 +325,9 @@ def managed_launch(frame, policy):
                           expected_run_id=attempt)
         record_start_failure(frame, error)
         raise
+    if context["profile"] == "reviewer":
+        global _review_files
+        _review_files = (context["task_id"], str(context["run_id"]), data["review_files"])
     saved = {key: data[key] for key in ("candidate_id", "rules_ref", "review_run_id", "standalone_candidate") if key in data}
     with connect_closing(Path(context["db"])) as conn, kb.write_txn(conn):
         kb._append_event(conn, context["task_id"], "dev_profiles_p0_started", saved,
@@ -315,7 +336,7 @@ def managed_launch(frame, policy):
 
 
 def metadata_for_transition(conn, kb, task, run_id, operation, metadata, reviewer=None):
-    from .p1 import combined
+    from .p1 import combined, parallel, planning
 
     if run_id is None:
         return metadata
@@ -353,15 +374,39 @@ def metadata_for_transition(conn, kb, task, run_id, operation, metadata, reviewe
             candidate.in_scope(candidate.relative(path), candidate.input_paths(inputs)) for path in changed
         ), "Declare the changed files and cover all of them in candidate_inputs.")
         ref, _ = candidate.rules(root, operator_review_config())
-        data = {**candidate.observe(root, inputs), "handoff_run_id": run.id, "rules_ref": ref}
         parts = [event for event in kb.list_events(conn, task.id) if event.kind == "dev_profiles_p1_part"]
+        part = parallel.part_scope(conn, kb, task.id) if parts else None
+        if part is not None:
+            scope = [path.as_posix() for path in planning.write_paths({"id": task.id, **part}, root)]
+            for path in changed:
+                planning.scoped_path(root, candidate.relative(path))
+                need(candidate.in_scope(path, scope), f"Declared change is outside the planned write paths: {path}")
+            declared = part["verification_paths"]
+            actual_inputs = candidate.input_paths(inputs)
+            need(all(candidate.in_scope(path, declared) for path in actual_inputs),
+                 "Candidate inputs exceed the planned verification paths. Update the plan first.")
+            return {**supplied, "workspace": root, CONTRACT: {
+                "contract_version": candidate.VERSION, "workspace_ref": candidate.workspace(root),
+                "handoff_run_id": run.id, "rules_ref": ref, "pending_review": True,
+                "inputs": candidate.input_paths([*declared, *actual_inputs]),
+                "write_snapshot": candidate.observe(root, [*scope, *changed]),
+            }}
+        data = {**candidate.observe(root, inputs), "handoff_run_id": run.id, "rules_ref": ref}
         if parts:
+            from .p1 import context
             from .p1.verification import snapshot
 
             need(len(parts) == 1, "Several verification map assignments exist for this part.")
-            execution = parts[0].payload["execution_map"]
-            need(root in execution["revisions"], "The implementation checkout is outside the assigned map.")
-            data["mapped_candidate"] = snapshot(execution)
+            part = parts[0].payload
+            if part.get("plan_contract") == planning.VERSION:
+                scope = [path.as_posix() for path in planning.write_paths({"id": task.id, **part}, root)]
+                for path in changed:
+                    context.file_inside(Path(root), candidate.relative(path))
+                    need(candidate.in_scope(path, scope), f"Declared change is outside the planned write paths: {path}")
+            execution = part["execution_map"]
+            if execution is not None:
+                need(root in execution["revisions"], "The implementation checkout is outside the assigned map.")
+                data["mapped_candidate"] = snapshot(execution)
     elif run.profile == "reviewer":
         standalone = (launch.payload or {}).get("standalone_candidate")
         if standalone is not None:
@@ -399,6 +444,7 @@ def metadata_for_transition(conn, kb, task, run_id, operation, metadata, reviewe
 
 WORKER_KANBAN_TOOLS = {"kanban_show", "kanban_complete", "kanban_block", "kanban_heartbeat"}
 ASSEMBLY_TOOLS = {"kanban_show", "kanban_request_review", "kanban_block", "kanban_heartbeat"}
+SCOPED_EDIT_TOOLS = ASSEMBLY_TOOLS | {"read_file", "search_files", "skill_view", "write_file", "patch", "terminal"}
 
 
 def check_tool(name, arguments):
@@ -411,7 +457,7 @@ def check_tool(name, arguments):
              "Tool is outside orchestrator intake.")
     card = os.environ.get("HERMES_KANBAN_TASK")
     if card and role == "developer":
-        from .p1 import combined
+        from .p1 import combined, parallel
         from hermes_cli import kanban_db as kb
         from hermes_cli.kanban_db_connect import connect_closing
 
@@ -419,6 +465,11 @@ def check_tool(name, arguments):
             task = kb.get_task(conn, card)
             if task and combined.assignment(conn, kb, task) is not None:
                 need(name in ASSEMBLY_TOOLS, "Only the review handoff and read-only card tools are allowed in assembly.")
+            elif task and (scope := parallel.part_scope(conn, kb, card)):
+                need(task.status == "running" and task.current_run_id
+                     and str(task.current_run_id) == os.environ.get("HERMES_KANBAN_RUN_ID"),
+                     "Only the live scoped developer may use these tools.")
+                parallel.guard_edit(task.workspace_path, {"id": task.id, **scope}, name, arguments)
     if card and role in P1_OWNERS:
         from .p1 import workflow
         from hermes_cli.kanban_db_connect import connect_closing
@@ -435,17 +486,19 @@ def check_tool(name, arguments):
         need(name in WORKER_KANBAN_TOOLS | {"read_file", "search_files", "skill_view", "kanban_request_changes"},
              "Tool is outside local review.")
         if name in {"read_file", "search_files"}:
-            path = (Path(root) / arguments.get("path", ".")).resolve()
-            need(path.is_relative_to(Path(root)), "Read from the review checkout.")
-            from .p1 import workflow
+            from hermes_cli import kanban_db as kb
             from hermes_cli.kanban_db_connect import connect_closing
 
+            run = os.environ.get("HERMES_KANBAN_RUN_ID")
+            need(_review_files is not None and _review_files[:2] == (card, run),
+                 "Read files through the admitted reviewer of the current candidate.")
             with connect_closing(Path(os.environ["HERMES_KANBAN_DB"])) as conn:
-                operation = workflow.route(conn, card)
-            if operation is not None and operation["mode"] == "review_only":
-                inputs = json.loads(operation["inputs"])["paths"]
-                need(candidate.in_scope(path.relative_to(root).as_posix(), inputs),
-                     "The path is outside the approved standalone review inputs.")
+                task = kb.get_task(conn, card)
+                need(task and task.status == "running" and task.assignee == "reviewer"
+                     and task.workspace_kind == "dir" and task.workspace_path == root
+                     and str(task.current_run_id) == run,
+                     "Only the live reviewer may read the admitted candidate.")
+            arguments["path"] = candidate.review_file(root, _review_files[2], arguments.get("path", "."))
     else:
         need(name in WORKER_KANBAN_TOOLS | {"terminal"}, "Tool is outside local QA.")
         if name == "terminal":
@@ -469,6 +522,7 @@ def observe_tool(name, arguments, result):
         return
     from hermes_cli import kanban_db as kb
     from hermes_cli.kanban_db_connect import connect_closing
+    from .p1.planning import observed_stand_evidence
     from .p1.verification import observed_report
 
     run = int(os.environ["HERMES_KANBAN_RUN_ID"])
@@ -480,10 +534,20 @@ def observe_tool(name, arguments, result):
                                      result["exit_code"], task.workspace_path)
             if report is not None:
                 receipt["mapped_report"] = report
+            stand = observed_stand_evidence(result.get("output"))
+            if stand:
+                from agent.redact import redact_sensitive_text
+
+                receipt["stand_evidence"] = {
+                    key: {field: redact_sensitive_text(value, force=True) if isinstance(value, str) else value
+                          for field, value in item.items()} for key, item in stand.items()
+                }
             kb._append_event(conn, task.id, "dev_profiles_p0_terminal", receipt, run_id=run)
 
 
 def terminal_evidence(conn, kb, task, run, supplied, mapped=None):
+    from .p1 import planning
+
     receipts = [event.payload for event in kb.list_events(conn, task.id)
                 if event.kind == "dev_profiles_p0_terminal" and event.run_id == run and event.payload]
     executed = {(receipt["command_id"], receipt["exit"]) for receipt in receipts}
@@ -498,12 +562,21 @@ def terminal_evidence(conn, kb, task, run, supplied, mapped=None):
         cited.add((candidate.digest(item["command"]), item["exit"]))
     need((supplied["test_outcome"] == "passed") == all(item["exit"] == 0 for item in evidence),
          "QA verdict must agree with the recorded test exit codes.")
+    parents = kb.parent_ids(conn, task.id)
+    planned = None
+    if len(parents) == 1:
+        planned, assembly = planning.verification_scope(conn, kb, parents[0])
+        if planned is not None:
+            planning.verify_check_evidence(planned, evidence, supplied["test_outcome"],
+                                           receipts, candidate.digest, assembly)
     if mapped is None:
         return None
-    for receipt in reversed(receipts):
-        report = receipt.get("mapped_report")
-        if ((receipt["command_id"], receipt["exit"]) in cited and report is not None
-                and report["outcome"] == supplied["test_outcome"]
-                and all(report.get(key) == value for key, value in mapped.items())):
-            return report
-    raise ValueError("QA needs the observed result of the assigned verification map for this candidate.")
+    reports = {(receipt["command_id"], receipt["exit"]): report for receipt in receipts
+               if (report := receipt.get("mapped_report")) is not None
+               and report["outcome"] == supplied["test_outcome"]
+               and all(report.get(key) == value for key, value in mapped.items())}
+    matching = cited & reports.keys()
+    need(matching, "QA needs the observed result of the assigned verification map for this candidate.")
+    if planned is not None:
+        need(matching == cited, "Each planned criterion must cite the assigned verification map.")
+    return next(reports[key] for key in reversed(reports) if key in matching)

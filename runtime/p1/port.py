@@ -5,7 +5,22 @@ import os
 from pathlib import Path
 import subprocess
 
-from . import bridge, workflow
+from . import bridge, planning, workflow
+
+
+DELIVERY_ACTIONS = {
+    "plan_blocked": "resolve_block",
+    "implementation_binding_missing": "inspect_card",
+    "in_progress": "await_implementation",
+    "review_required": "request_review",
+    "awaiting_qa_assignment": "assign_qa",
+    "awaiting_qa": "await_qa",
+    "qa_failed": "review_failed_qa",
+    "qa_passed": "read_result",
+    "awaiting_parts_qa": "read_part_progress",
+    "combined_blocked": "resolve_combined_block",
+    "awaiting_combined_candidate": "assemble_candidate",
+}
 
 
 def owner_question(status):
@@ -26,6 +41,40 @@ def matching_block(conn, kb, card, reason):
     if event and json.loads(event["payload"] or "{}").get("reason") == reason:
         return event["id"]
     return None
+
+
+def planning_status(conn, kb, card, mode, accepted):
+    from agent.redact import redact_sensitive_text
+
+    task = kb.get_task(conn, card)
+    if workflow.route(conn, card) is None:
+        raise ValueError("This card has no accepted planning route.")
+    row = conn.execute("SELECT run_id, revision FROM dev_profiles_p1_runs WHERE card=?", (card,)).fetchone()
+    bound = {"run_id": row["run_id"], "graph_revision": row["revision"]} if row and row["run_id"] else {}
+    if task.status == "blocked":
+        block = kb.active_block_receipt(conn, card)
+        payload = json.loads(block["payload"] or "{}") if block else {}
+        reason = payload.get("reason") or ""
+        if bound and payload.get("kind") == "needs_input":
+            suffix = gate_reason("", bound["run_id"], bound["graph_revision"])
+            if reason.endswith(suffix) and len(reason) > len(suffix):
+                return {**bound, "phase": "needs_owner", "delivery": "needs_owner", "gate": "owner",
+                        "question": redact_sensitive_text(reason[:-len(suffix)], force=True),
+                        "next_action": "owner_answer"}
+        return {**bound, "phase": "blocked", "delivery": "plan_blocked", "next_action": "resolve_block"}
+    if task.status in {"triage", "archived"}:
+        return {**bound, "phase": task.status, "delivery": task.status, "next_action": "inspect_card"}
+    if not isinstance(accepted, dict):
+        phase = "workflow_bound" if bound else ("workflow_receipt_pending" if row else "awaiting_plan")
+        action = "read_bound_run" if row else "await_planner"
+        return {**bound, "phase": phase, "delivery": "awaiting_plan", "next_action": action}
+    if mode == "plan_delivery":
+        outcome = workflow.delivery_progress(conn, kb, card, accepted)
+        phase = outcome["delivery"]
+        return {**bound, **outcome, "phase": phase, "next_action": DELIVERY_ACTIONS.get(phase, "inspect_card")}
+    phase = "plan_ready" if accepted.get("result", {}).get("status") == "ready" else "plan_blocked"
+    action = "read_plan" if phase == "plan_ready" else "resolve_block"
+    return {**bound, "phase": phase, "delivery": phase, "next_action": action}
 
 
 def load_task(conn, kb, card):
@@ -57,6 +106,8 @@ def run_tool(args, **_):
                 rid, status = workflow.start_or_read(conn, kb, task, operation, home, launch=False)
             state = status["status"]
             if state == "held":
+                if json.loads(operation["inputs"]).get("plan_contract") in planning.PLANNED_VERSIONS:
+                    planning.preserved_draft(status["nodes"])
                 question = owner_question(status)
                 if not question or status["gate"].get("id") != "owner":
                     raise ValueError("The held run lacks the expected owner question.")
@@ -154,6 +205,9 @@ def apply_answer(conn, kb, task, home, rid, status, revision, answer):
     if accepted is None:
         if block_id is None or (status.get("gate") or {}).get("id") != "owner":
             raise ValueError("The bound run is not waiting at the expected owner gate.")
+        operation = workflow.route(conn, task.id)
+        if operation is not None and json.loads(operation["inputs"]).get("plan_contract") in planning.PLANNED_VERSIONS:
+            planning.owner_amendments(answer, planning.preserved_draft(status["nodes"]))
         try:
             bridge.invoke(home, "release", {"run_id": rid, "gate_id": "owner",
                                           "graph_revision": revision, "answer": answer})

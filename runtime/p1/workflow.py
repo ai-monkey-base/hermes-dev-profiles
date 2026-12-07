@@ -10,7 +10,7 @@ import re
 import stat
 import subprocess
 
-from . import bridge, ci, context
+from . import bridge, ci, context, planning
 
 ROUTES = {"plan_only": ("planner", "plan-change"), "plan_delivery": ("planner", "plan-change"),
           "observe_ci": ("devops", "observe-delivery"), "review_only": ("reviewer", None)}
@@ -97,15 +97,40 @@ def validate_entry(home, mode, root, inputs):
     if mode == "observe_ci":
         ci.target(policy_for(home), inputs["target"], inputs["number"])
     elif mode in {"plan_only", "plan_delivery"}:
-        grant = read_grant(home, root, inputs.get("paths", []))
+        paths = inputs.get("paths", [])
+        grant = read_grant(home, root, paths)
+        resource = context.read_resource(root, paths, grant)
+        contract = planning.SCOPED_VERSION if mode == "plan_delivery" else planning.VERSION
+        accepted = {**inputs, "plan_contract": contract, "resource_ref": digest(resource)}
         if inputs.get("map_id"):
-            return {**inputs, "execution_map": execution_map(root, inputs, grant)}
+            accepted["execution_map"] = execution_map(root, inputs, grant)
+        else:
+            accepted["test_commands"] = verification_commands(root)
+            if mode == "plan_delivery" and not accepted["test_commands"]:
+                raise ValueError("Configure an approved tester command or select an execution map before planning delivery.")
+        return accepted
     elif mode == "review_only":
         for path in inputs["paths"]:
             candidate = context.file_inside(Path(root), path)
             if not candidate.exists():
                 raise ValueError(f"Local review input is unavailable: {path}")
     return inputs
+
+
+def verification_commands(root):
+    from agent.redact import redact_sensitive_text
+    from hermes_cli.config import read_user_config_raw
+    from hermes_cli.profiles import get_profile_dir
+
+    path = get_profile_dir("tester") / "config.yaml"
+    if not path.is_file():
+        return []
+    commands = read_user_config_raw(path).get("dev_profiles_p0", {}).get("test_commands", {}).get(root, [])
+    if not isinstance(commands, list) or any(
+        not isinstance(command, str) or not command.strip() for command in commands
+    ):
+        raise ValueError("Configure the approved tester commands for this checkout as a list.")
+    return [command for command in commands if redact_sensitive_text(command, force=True) == command]
 
 
 def execution_map(root, inputs, grant):
@@ -136,14 +161,24 @@ def prepare(task, operation, home, conn, kb):
         root = operation["checkout"]
         grant = read_grant(home, root, inputs.get("paths", []))
         data = context.read_resource(root, inputs.get("paths", []), grant)
+        if inputs.get("resource_ref") and digest(data) != inputs["resource_ref"]:
+            raise ValueError("The admitted repo inputs or trusted rules changed before planning.")
+        if inputs.get("test_commands") and not set(inputs["test_commands"]) <= set(verification_commands(root)):
+            raise ValueError("An admitted verification command is no longer approved.")
         if inputs.get("map_id"):
             binding = execution_map(root, inputs, grant)
             if inputs.get("execution_map", binding) != binding:
                 raise ValueError("The admitted verification map or its Git revisions changed before planning.")
             data["execution_map"] = binding
-        data.update(request=task.body, route=mode)
-        design = next(node for node in graph["nodes"] if node["id"] == "design")
-        design["when"] = "1 == 1" if inputs.get("design") else "1 == 0"
+        data.update(request=task.body, route=mode, test_commands=inputs.get("test_commands", []))
+        if inputs.get("design"):
+            design = next(node for node in graph["nodes"] if node["id"] == "design")
+            design["when"] = "1 == 1"
+        else:
+            graph["nodes"] = [node for node in graph["nodes"] if node["id"] != "design"]
+            for node in graph["nodes"]:
+                if "design" in node.get("after", []):
+                    node["after"] = [dependency for dependency in node["after"] if dependency != "design"]
         context_map = {"context": json.dumps(data, ensure_ascii=False)}
     return graph, context_map, hashlib.sha256(template).hexdigest()
 
@@ -260,13 +295,13 @@ def current_run(conn, kb, task, row, home):
         raise ValueError("The Workflows run has a different owner, location, lane or binding.")
     status = bridge.invoke(home, "status", {"run_id": rid, "detail": "full"})
     revision = status.get("graph_revision")
-    if not revision or (row["revision"] and row["revision"] != revision):
+    if status.get("run_id", rid) != rid or not revision or (row["revision"] and row["revision"] != revision):
         raise ValueError("The Workflows graph changed after its receipt was accepted.")
     if row["run_id"] is None:
         with kb.write_txn(conn):
             conn.execute("UPDATE dev_profiles_p1_runs SET run_id=?, revision=? WHERE card=?",
                          (rid, revision, task.id))
-    return rid, status
+    return rid, {**status, "run_id": rid}
 
 
 def start_or_read(conn, kb, task, operation, home, *, launch=True):
@@ -314,8 +349,12 @@ def checked_result(mode, operation, status):
         if result.get("readiness") not in {"ready_for_owner", "pending", "blocked"} or not result.get("reason"):
             raise ValueError("The CI run lacks a valid readiness result.")
         return result
+    result = {key: value for key, value in result.items()
+              if key not in {"plan_contract", "criterion_decisions", "approved_criterion_ids",
+                             "check_bindings", "unbound_criteria"}}
+    inputs = json.loads(operation["inputs"])
     expected = ["analysis", "draft", "result"]
-    if json.loads(operation["inputs"]).get("design"):
+    if inputs.get("design"):
         expected.append("design")
     if any(nodes.get(item, {}).get("status") != "done" for item in expected):
         raise ValueError("A mandatory planning node did not produce evidence.")
@@ -328,22 +367,38 @@ def checked_result(mode, operation, status):
             raise ValueError("Record a reason for the blocked plan.")
         return result
     criteria = result["criteria"]
-    if not criteria or any(not ID.fullmatch(item["id"]) or any(
-        not isinstance(item.get(key), str) or not item[key].strip()
-        for key in ("expected", "negative", "control", "source")
-    ) for item in criteria):
-        raise ValueError("The ready plan lacks sourced, checkable criteria.")
-    required = {item["id"] for item in criteria}
-    if len(required) != len(criteria):
-        raise ValueError("Criterion IDs must be unique.")
+    required = set(planning.criteria_index(criteria))
+    contract = inputs.get("plan_contract")
+    if contract in planning.PLANNED_VERSIONS:
+        checks = planning.check_bindings(result, inputs, mode == "plan_delivery")
+        result = {**result, "plan_contract": contract,
+                  "approved_criterion_ids": sorted(required),
+                  "criterion_decisions": planning.approved_criteria(nodes, criteria, status),
+                  "check_bindings": checks, "unbound_criteria": sorted(required - set(checks))}
     if mode == "plan_only" and result["parts"]:
         raise ValueError("An analysis-only route cannot create implementation cards.")
     if mode == "plan_delivery":
-        parts_in_order(result["parts"], required)
+        if contract == planning.SCOPED_VERSION and inputs.get("execution_map"):
+            execution = inputs["execution_map"]
+            root, entry, _ = context.resolve(execution["checkout"], execution["map_id"], execution["scenario"],
+                                              execution["environment"])
+            checkout = Path(operation["checkout"])
+            mapped = [path.relative_to(checkout).as_posix() for name in entry["inputs"]
+                      if (path := context.file_inside(root, name)).is_relative_to(checkout)]
+            normalized = []
+            for part in result["parts"]:
+                extra = part.get("verification_paths", [])
+                if not isinstance(extra, list):
+                    raise ValueError(f"{part['id']}: verification_paths must be a list.")
+                paths = sorted(set([*(context.relative(item).as_posix() for item in extra),
+                                    *part.get("write_paths", []), *mapped]))
+                normalized.append({**part, "verification_paths": paths})
+            result["parts"] = normalized
+        parts_in_order(result["parts"], required, result.get("plan_contract"), operation["checkout"])
     return result
 
 
-def parts_in_order(parts, criteria):
+def parts_in_order(parts, criteria, plan_contract=None, checkout=None):
     if not parts or len(parts) > 30:
         raise ValueError("A ready delivery plan must contain 1–30 necessary parts.")
     remaining = {part["id"]: part for part in parts}
@@ -363,6 +418,10 @@ def parts_in_order(parts, criteria):
             emitted[key] = remaining.pop(key)
     if set().union(*(set(part["criteria"]) for part in parts)) != criteria:
         raise ValueError("At least one criterion is missing from the implementation parts.")
+    if plan_contract == planning.SCOPED_VERSION:
+        planning.check_scoped_parts(emitted.values(), checkout)
+    elif plan_contract == planning.VERSION:
+        planning.check_parallel_writes(emitted.values(), checkout)
     return emitted.values()
 
 
@@ -370,11 +429,39 @@ def part_key(task, run_id, part):
     return "p1-part:" + digest([task, run_id, part])
 
 
+def part_payload(plan_id, run_id, result, part, execution):
+    criteria = {item["id"]: item for item in result["criteria"]}
+    instructions = {"scope": part["scope"], "decision": result["decision"],
+                    "criteria": [criteria[item] for item in part["criteria"]],
+                    "source_plan": plan_id, "workflow_run": run_id}
+    receipt = {"source_plan": plan_id, "workflow_run": run_id, "execution_map": execution}
+    if execution is not None:
+        instructions["execution_map"] = execution
+    contract = result.get("plan_contract")
+    if contract in planning.PLANNED_VERSIONS:
+        checks = {key: result["check_bindings"][key] for key in part["criteria"]}
+        decisions = {key: result["criterion_decisions"][key] for key in part["criteria"]
+                     if key in result["criterion_decisions"]}
+        receipt.update(write_paths=part["write_paths"], checks=checks, criterion_decisions=decisions,
+                       plan_contract=contract)
+        instructions.update(write_paths=part["write_paths"], checks=checks, criterion_decisions=decisions)
+        if contract == planning.SCOPED_VERSION:
+            receipt["verification_paths"] = instructions["verification_paths"] = part["verification_paths"]
+    return json.dumps(instructions, ensure_ascii=False), receipt
+
+
+def has_part_receipt(conn, kb, card, receipt):
+    return any(event.kind == "dev_profiles_p1_part" and event.payload == receipt
+               for event in kb.list_events(conn, card))
+
+
 def bound_parts(conn, kb, plan, accepted):
     result = accepted["result"]
     assigned = {}
     parts = []
-    for part in parts_in_order(result["parts"], {item["id"] for item in result["criteria"]}):
+    contract = result.get("plan_contract")
+    for part in parts_in_order(result["parts"], set(planning.criteria_index(result["criteria"])),
+                               contract, plan.workspace_path):
         key = part_key(plan.id, accepted["run_id"], part["id"])
         rows = conn.execute("SELECT id FROM tasks WHERE idempotency_key=?", (key,)).fetchall()
         if len(rows) != 1:
@@ -385,26 +472,32 @@ def bound_parts(conn, kb, plan, accepted):
                 or child.workspace_path != plan.workspace_path
                 or set(kb.parent_ids(conn, child.id)) != parents):
             raise ValueError(f"{part['id']}: the implementation card differs from its plan binding.")
+        if contract in planning.PLANNED_VERSIONS:
+            body, receipt = part_payload(plan.id, accepted["run_id"], result, part, accepted.get("execution_map"))
+            if child.body != body or not has_part_receipt(conn, kb, child.id, receipt):
+                raise ValueError(f"{part['id']}: the implementation card differs from its planned scope or checks.")
         parts.append((part, child))
         assigned[part["id"]] = child.id
     return parts
 
 
 def assign_parts(conn, kb, task, run_id, result, execution=None):
-    criteria = {item["id"]: item for item in result["criteria"]}
     assigned = {}
     with kb.write_txn(conn):
         require_live_claim(conn, kb, task)
-        for part in parts_in_order(result["parts"], set(criteria)):
+        criteria = set(planning.criteria_index(result["criteria"]))
+        contract = json.loads(route(conn, task.id)["inputs"]).get("plan_contract")
+        if contract in planning.PLANNED_VERSIONS and (
+            result.get("plan_contract") != contract
+            or set(result.get("approved_criterion_ids", [])) != criteria
+            or set(result.get("check_bindings", {})) != criteria
+        ):
+            raise ValueError("The part assignment must preserve all approved criteria and their checks.")
+        for part in parts_in_order(result["parts"], criteria, contract, task.workspace_path):
             key = part_key(task.id, run_id, part["id"])
             parents = [task.id, *(assigned[item] for item in part["after"])]
-            instructions = {"scope": part["scope"], "decision": result["decision"],
-                            "criteria": [criteria[item] for item in part["criteria"]],
-                            "source_plan": task.id, "workflow_run": run_id}
-            receipt = {"source_plan": task.id, "workflow_run": run_id, "execution_map": execution}
-            if execution is not None:
-                instructions["execution_map"] = execution
-            body = json.dumps(instructions, ensure_ascii=False)
+            body, receipt = part_payload(task.id, run_id, result, part, execution)
+            require_receipt = execution is not None or contract in planning.PLANNED_VERSIONS
             rows = conn.execute("SELECT id FROM tasks WHERE idempotency_key=?", (key,)).fetchall()
             if len(rows) > 1:
                 raise ValueError("Multiple cards share one plan part receipt.")
@@ -412,10 +505,7 @@ def assign_parts(conn, kb, task, run_id, result, execution=None):
                 child = kb.get_task(conn, rows[0]["id"])
                 if child.workspace_path != task.workspace_path or child.body != body or (
                     set(kb.parent_ids(conn, child.id)) != set(parents)
-                ) or execution is not None and not any(
-                    event.kind == "dev_profiles_p1_part" and event.payload == receipt
-                    for event in kb.list_events(conn, child.id)
-                ):
+                ) or require_receipt and not has_part_receipt(conn, kb, child.id, receipt):
                     raise ValueError("A previously admitted part differs from the bound plan.")
                 assigned[part["id"]] = child.id
                 continue
@@ -423,7 +513,7 @@ def assign_parts(conn, kb, task, run_id, result, execution=None):
                                    assignee="developer", created_by="planner", parents=parents,
                                    workspace_kind="dir", workspace_path=task.workspace_path,
                                    project_id="", idempotency_key=key, creator_task_id=task.id)
-            if execution is not None:
+            if require_receipt:
                 kb._append_event(conn, child, "dev_profiles_p1_part", receipt)
             assigned[part["id"]] = child
     return list(assigned.values())

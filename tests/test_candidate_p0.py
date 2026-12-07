@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from runtime.p0.candidate import observe
+from runtime.p0.candidate import observe, review_file
 
 
 class CandidateInputs(unittest.TestCase):
@@ -65,3 +65,21 @@ class CandidateInputs(unittest.TestCase):
         first = observe(self.root, ["test-link", "source.txt"])
         (self.root / "source.txt").write_bytes(b"changed")
         self.assertNotEqual(first, observe(self.root, ["test-link", "source.txt"]))
+
+    def test_review_uses_the_captured_files_and_their_bytes(self):
+        (self.root / "tests" / "local.input").write_text("ignored")
+        (self.root / "tests" / "alias").symlink_to("assertions")
+        inputs = ["tests"]
+        captured = observe(self.root, inputs, for_review=True)
+        files = captured.pop("review_files")
+        self.assertEqual(captured, observe(self.root, inputs))
+        target = self.root / "tests" / "assertions"
+        self.assertEqual(review_file(self.root, files, "tests/alias"), str(target))
+        self.assertEqual(review_file(self.root, files, str(target)), str(target))
+        (self.root / "tests" / "future").write_text("created during review")
+        for path in ("source.txt", "tests", "tests/local.input", "tests/future"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "file covered by the review candidate"):
+                review_file(self.root, files, path)
+        target.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "changed since the start of review"):
+            review_file(self.root, files, "tests/alias")
