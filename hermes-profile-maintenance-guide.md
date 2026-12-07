@@ -24,7 +24,7 @@ hermes profile info "$role"
 
 ## Обновление профиля
 
-Поднимите `version` в манифесте. Новый навык добавьте в `distribution_owned` как `skills/<имя>`; в `SKILL.md` укажите `name` и `description`. Сначала проверьте `Source`:
+Сначала внесите и проверьте изменения в Git по [общей процедуре сопровождения](profiles/profile-maintainer/skills/maintain-profile-packages/SKILL.md). Сверьте `Source` в рабочем Hermes и доставьте туда проверенную ревизию.
 
 ```sh
 hermes profile info analyst
@@ -44,7 +44,7 @@ hermes -p analyst skills list --enabled-only
 
 Укажите репозиторий, профиль, нужные правки и где их применить. Например:
 
-> Добавь примеры в `acceptance-criteria` профиля `analyst` в `/Users/alfa/IdeaProjects/AI/hermes-dev-profiles`. Подними версию, проверь обновление в пробном Hermes и верни дифф для ревью.
+> Добавь примеры в `acceptance-criteria` профиля `analyst` в `/Users/alfa/IdeaProjects/AI/hermes-dev-profiles`. Подними версию и проверь изменение в Git. Примени согласованную ревизию в рабочем Hermes и верни дифф, SHA и установленную версию.
 
 При `Input required` проверьте запрос в интерактивном чате. Запись за пределами `HERMES_WRITE_SAFE_ROOT` и в защищённый `SOUL.md` проходит отдельную проверку. Compose управляется с Mac. [Правила профиля](profiles/profile-maintainer/SOUL.md#применение-изменений-в-hermes)
 

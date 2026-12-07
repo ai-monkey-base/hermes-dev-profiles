@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Operate P1 verification, Workflows recovery, and owner gates."""
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", type=Path)
+    parser.add_argument("--board", default="default")
+    sub = parser.add_subparsers(dest="action", required=True)
+    test = sub.add_parser("verify")
+    test.add_argument("--map", required=True)
+    test.add_argument("--scenario", required=True)
+    test.add_argument("--checkout", required=True)
+    test.add_argument("--environment", default="local")
+    test.add_argument("--output", type=Path, required=True)
+    audit = sub.add_parser("audit-context")
+    audit.add_argument("--checkout", required=True, type=Path)
+    audit.add_argument("--rules-commit", required=True)
+    audit.add_argument("--rule", action="append", default=[])
+    audit.add_argument("--file", action="append", required=True)
+    for action in ("status", "answer", "resume", "assemble"):
+        command = sub.add_parser(action)
+        command.add_argument("card")
+        if action == "answer":
+            command.add_argument("--revision", required=True)
+            command.add_argument("--answer", required=True)
+    args = parser.parse_args()
+    if args.action == "verify":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from runtime.p1.verification import execute
+
+        result = execute(args.checkout, args.map, args.scenario, args.environment, args.output)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["outcome"] == "passed" else 1
+    if args.action == "audit-context":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from runtime.p1.context import read_resource
+
+        policy = {"rules_commit": args.rules_commit, "rule_paths": args.rule, "read_paths": args.file}
+        print(json.dumps(read_resource(args.checkout, args.file, policy), ensure_ascii=False))
+        return 0
+    if not args.engine:
+        parser.error("--engine is required for a live card")
+    sys.path.insert(0, str(args.engine.resolve(strict=True)))
+    if args.action == "assemble":
+        from dev_profiles_p0 import require_runtime
+        from dev_profiles_p0.p1.combined import enqueue
+        from hermes_cli import kanban_db as kb
+        from hermes_cli.kanban_db_connect import connect_closing
+
+        require_runtime()
+        if not kb.board_exists(args.board):
+            raise ValueError("Select an existing Kanban board.")
+        with connect_closing(board=args.board) as conn:
+            print(json.dumps(enqueue(conn, kb, args.card), ensure_ascii=False))
+        return 0
+    from dev_profiles_p0.p1.port import operator_action
+
+    result = operator_action(args.board, args.card, args.action, getattr(args, "revision", None),
+                             getattr(args, "answer", None))
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(str(error))

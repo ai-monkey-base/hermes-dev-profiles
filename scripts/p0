@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Operate the local Hermes P0 contract with the Hermes engine's Python."""
+
+import argparse
+import os
+import pwd
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+
+def doctor(engine, root):
+    manifest = json.loads((engine / "dev_profiles_p0" / "runtime.json").read_text())
+    for name, checksum in manifest["files"].items():
+        if hashlib.sha256((engine / name).read_bytes()).hexdigest() != checksum:
+            raise ValueError(f"Unexpected runtime file: {name}.")
+    print(json.dumps({"hermes_commit": manifest["hermes_commit"],
+                      "contract_version": manifest["contract_version"]}))
+    from dev_profiles_p0 import candidate, require_runtime
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.config import read_user_config_raw
+
+    require_runtime()
+    roles = ("orchestrator", "developer", "reviewer", "tester")
+    profiles = {}
+    for role in roles:
+        home = root / "profiles" / role
+        installed = read_user_config_raw(home / "distribution.yaml")
+        source = read_user_config_raw(Path(__file__).resolve().parents[1] /
+                                      "profiles" / role / "distribution.yaml")
+        if not installed or installed.get("version") != source.get("version"):
+            raise ValueError(f"{role}: expected installed distribution {source.get('version')}.")
+        config = read_user_config_raw(home / "config.yaml")
+        profiles[role] = config
+        print(json.dumps({"profile": role, "version": installed["version"],
+                          "configured_toolsets": config.get("platform_toolsets", {}),
+                          "configured_hook_events": sorted(config.get("hooks") or {})}))
+    orchestrator = profiles["orchestrator"]
+    expected = ["kanban-intake"]
+    if any(orchestrator.get("platform_toolsets", {}).get(surface) != expected
+           for surface in ("cli", "acp", "desktop")):
+        raise ValueError("orchestrator needs only the kanban-intake toolset on each configured surface.")
+    if "kanban-intake" not in orchestrator.get("plugins", {}).get("enabled", []):
+        raise ValueError("Enable the distributed kanban-intake plugin.")
+    if profiles["reviewer"].get("hooks", {}).get("pre_llm_call") or             profiles["reviewer"].get("hooks", {}).get("pre_tool_call"):
+        raise ValueError("Remove the previous reviewer shell guards before the P0 pilot.")
+    intake = orchestrator["plugins"]["entries"]["kanban-intake"]
+    if not kb.board_exists(intake["board"]):
+        raise ValueError("Initialize the configured board.")
+    if not intake["workspaces"]:
+        raise ValueError("Configure at least one approved Git checkout.")
+    for path in intake["workspaces"]:
+        candidate.workspace(path)
+        candidate.rules(path, profiles["reviewer"])
+        commands = profiles["tester"].get("dev_profiles_p0", {}).get("test_commands", {}).get(path, [])
+        if not isinstance(commands, list) or not any(isinstance(command, str) and command.strip()
+                                                    for command in commands):
+            raise ValueError(f"Configure the approved local tests for {path}.")
+    reviewer = root / "profiles" / "reviewer"
+    if not any((reviewer / "skills").glob("**/sdlc-review/SKILL.md")):
+        raise ValueError("Restore the Hermes bundled sdlc-review skill in reviewer.")
+    print(json.dumps({"mandatory_runtime_guards": ["managed_launch", "review_handoff",
+                                                   "review_completion", "qa_admission", "qa_completion"],
+                      "managed_reviewer_toolsets": ["dev-profiles-review", "kanban"],
+                      "managed_tester_toolsets": ["terminal", "kanban"]}))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", type=Path, required=True)
+    parser.add_argument("--board", default="default")
+    modes = parser.add_subparsers(dest="action", required=True)
+    modes.add_parser("doctor")
+    qa = modes.add_parser("qa")
+    qa.add_argument("card")
+    qa.add_argument("--title", default="Проверить одобренный кандидат")
+    manual = modes.add_parser("approve")
+    manual.add_argument("card")
+    manual.add_argument("--handoff-run", type=int, required=True)
+    manual.add_argument("--candidate", required=True)
+    manual.add_argument("--evidence", required=True)
+    args = parser.parse_args()
+    engine = args.engine.resolve(strict=True)
+    sys.path.insert(0, str(engine))
+
+    from hermes_constants import get_hermes_home
+    from dev_profiles_p0 import qa_create, require_runtime
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_db_connect import connect_closing
+
+    if args.action == "doctor":
+        doctor(engine, get_hermes_home().resolve())
+        return
+    require_runtime()
+    if args.action == "qa":
+        print(json.dumps(qa_create(args.board, args.card, args.title), ensure_ascii=False))
+        return
+    from agent.redact import redact_sensitive_text
+    if not args.evidence.strip() or not kb.board_exists(args.board):
+        parser.error("Use an existing board and supply the review evidence.")
+    evidence = redact_sensitive_text(args.evidence, force=True)
+    with connect_closing(board=args.board) as conn:
+        result = kb.complete_task(conn, args.card, summary=evidence,
+                                  p0_manual=(args.handoff_run, args.candidate, pwd.getpwuid(os.getuid()).pw_name))
+    if not result:
+        parser.exit(1, "The review was not accepted. Read the card before retrying.\n")
+    print(json.dumps({"board": args.board, "card_id": args.card, "candidate_id": args.candidate}))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+        sys.exit(str(error))

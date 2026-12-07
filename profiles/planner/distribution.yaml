@@ -1,11 +1,13 @@
 name: planner
-version: "0.5.3"
+version: "0.6.2"
 description: Планирует задачи разработки и передаёт их исполнителям Kanban
-hermes_requires: ">=0.23.5"
+hermes_requires: ">=0.23.6"
 distribution_owned:
   - SOUL.md
   - config.yaml
-  - skills/route-workflows
   - workflow_team.json
   - skills/plan-delivery
-  - workflows/library/dev-role-handoff.json
+  - plugins/p1-delivery
+  - workflows/library/plan-change.json
+  - skills/plan-delivery-legacy
+  - skills/resolve-repo-context

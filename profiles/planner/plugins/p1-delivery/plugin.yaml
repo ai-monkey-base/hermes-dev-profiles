@@ -1,0 +1,4 @@
+name: p1-delivery
+version: "0.1.0"
+description: Binds the assigned Kanban card to its checked Workflows run.
+provides_tools: [run_p1_workflow]

@@ -1,0 +1,45 @@
+name: hermes-dev-profiles-p2
+
+services:
+  graph:
+    image: alpine/git@sha256:ab0d33a6ac918bc243a0e809915395c32603de5828efa16722be249818fedd10
+    platform: linux/arm64
+    entrypoint: [/opt/cbm]
+    command: [--help]
+    working_dir: /workspace/checkout
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev"]
+    environment:
+      CBM_CACHE_DIR: /graph/cache
+      CBM_RUNTIME_DIR: /tmp
+      CBM_ALLOWED_ROOT: /workspace/checkout
+      CBM_LSP_DISABLED: "1"
+      XDG_CONFIG_HOME: /graph/config
+      GIT_CONFIG_NOSYSTEM: "1"
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_OPTIONAL_LOCKS: "0"
+      GIT_NO_LAZY_FETCH: "1"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /workspace/checkout
+    volumes:
+      - type: bind
+        source: ${P2_CHECKOUT:?Set the pilot checkout}
+        target: /workspace/checkout
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${P2_GRAPH_STATE:?Set the private graph state}
+        target: /graph
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${P2_GRAPH_BINARY:?Set the pinned Linux executable}
+        target: /opt/cbm
+        read_only: true
+        bind:
+          create_host_path: false

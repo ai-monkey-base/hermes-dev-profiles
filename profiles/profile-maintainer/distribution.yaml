@@ -1,7 +1,7 @@
 name: profile-maintainer
-version: "0.1.3"
+version: "0.1.5"
 description: Сопровождает профили, навыки и workflow в нескольких репозиториях Hermes
-hermes_requires: ">=0.23.5"
+hermes_requires: ">=0.23.6"
 distribution_owned:
   - SOUL.md
   - config.yaml

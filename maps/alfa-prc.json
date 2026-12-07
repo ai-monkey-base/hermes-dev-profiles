@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "id": "alfa-prc",
+  "rules": [
+    "AGENTS.md"
+  ],
+  "profiles": [
+    "analyst",
+    "architect",
+    "planner",
+    "developer",
+    "reviewer",
+    "tester"
+  ],
+  "read_paths": [
+    "settings.gradle.kts",
+    "gradle/libs.versions.toml",
+    "alfa-prc-app/src/test/java/ru/alfa/pakt/inbox/InboxProcessorTest.java",
+    "pakt-lgot-service-app/src/test/java/ru/alfa/pakt/inbox/InboxProcessorTest.java"
+  ],
+  "scenarios": {
+    "inbox-unit": {
+      "environment": "local",
+      "sample": "ru.alfa.pakt.inbox.InboxProcessorTest",
+      "junit_class": "ru.alfa.pakt.inbox.InboxProcessorTest",
+      "variants": [
+        {
+          "root": "alfa-prc-app",
+          "markers": [
+            "gradlew",
+            "settings.gradle.kts",
+            "alfa-prc-app/src/test/java/ru/alfa/pakt/inbox/InboxProcessorTest.java"
+          ],
+          "commands": [
+            [
+              "./gradlew",
+              "--offline",
+              ":alfa-prc-app:test",
+              "--tests",
+              "ru.alfa.pakt.inbox.InboxProcessorTest",
+              "--rerun"
+            ]
+          ],
+          "inputs": [
+            "gradlew",
+            "settings.gradle.kts",
+            "build.gradle.kts",
+            "gradle",
+            "buildSrc",
+            "alfa-prc-app/build.gradle.kts",
+            "alfa-prc-app/src",
+            "gradle.properties"
+          ],
+          "junit": "alfa-prc-app/build/test-results/test"
+        },
+        {
+          "root": "pakt-lgot-service-app",
+          "markers": [
+            "gradlew",
+            "settings.gradle.kts",
+            "pakt-lgot-service-app/src/test/java/ru/alfa/pakt/inbox/InboxProcessorTest.java"
+          ],
+          "commands": [
+            [
+              "./gradlew",
+              "--offline",
+              ":pakt-lgot-service-app:test",
+              "--tests",
+              "ru.alfa.pakt.inbox.InboxProcessorTest",
+              "--rerun"
+            ]
+          ],
+          "inputs": [
+            "gradlew",
+            "settings.gradle.kts",
+            "build.gradle.kts",
+            "gradle",
+            "buildSrc",
+            "pakt-lgot-service-app/build.gradle.kts",
+            "pakt-lgot-service-app/src",
+            "gradle.properties"
+          ],
+          "junit": "pakt-lgot-service-app/build/test-results/test"
+        }
+      ],
+      "expected_tests": [
+        "intake_duplicateSourceAndMessageId_returnsExistingAsDuplicate",
+        "intake_differentSourcesSameMessageId_persistsTwoRows",
+        "intake_raceLostOnInsertConflict_rereadsExistingRow"
+      ]
+    }
+  }
+}

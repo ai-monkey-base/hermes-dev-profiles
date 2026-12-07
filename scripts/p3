@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Rehearse a drained Hermes profile switch on a dedicated Home and Git Source."""
+
+import argparse
+from contextlib import ExitStack, closing
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+GATE = "dev_profiles_p3_close_intake"
+GATE_SQL = f"""CREATE TRIGGER {GATE}
+    BEFORE INSERT ON tasks WHEN NEW.created_by = 'orchestrator'
+    BEGIN SELECT RAISE(ABORT, 'The orchestrator intake is closed for profile migration.'); END"""
+HISTORY = ("tasks", "task_links", "task_runs", "task_events", "task_comments", "task_attachments",
+           "dev_profiles_p0_receipts", "dev_profiles_p1_routes", "dev_profiles_p1_runs")
+WORKFLOW_PROBE = """
+import importlib.util
+import json
+from pathlib import Path
+import sys
+
+from dev_profiles_p0.p1.bridge import verified_plugin
+
+home = Path(sys.argv[1])
+plugin = verified_plugin(home)
+spec = importlib.util.spec_from_file_location('p3_workflows', plugin / '__init__.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+root = module.runs_root().resolve()
+if not root.is_relative_to(home.parent.parent):
+    raise ValueError('Workflows runs root is outside the dedicated Home.')
+states = {}
+for metadata in sorted(root.glob('*/run.json')):
+    if metadata.resolve() != metadata:
+        raise ValueError('Workflows receipt resolves outside its recorded directory.')
+    state = module._common.run_state(metadata.parent, telemetry=False)
+    if not state or not state.get('status'):
+        raise ValueError(f'Cannot verify Workflows run {metadata.parent.name}.')
+    states[metadata.parent.name] = state['status']
+print(json.dumps(states))
+"""
+
+
+def git(source, *args):
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    return subprocess.check_output(["git", "-C", str(source), *args], env=env, timeout=30)
+
+
+def current_revision(source):
+    if Path(os.fsdecode(git(source, "rev-parse", "--show-toplevel")).strip()).resolve() != source:
+        raise ValueError("Choose the exact root of the dedicated Git Source.")
+    if git(source, "status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("The dedicated Git Source must be clean.")
+    return git(source, "rev-parse", "HEAD").decode().strip()
+
+
+def digest(path):
+    if path.is_symlink() or not path.is_file():
+        return None
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def managed_files(checkout, revision, role, manifest):
+    base = f"profiles/{role}/"
+    records = git(checkout, "ls-tree", "-r", "-z", revision, "--", base).split(b"\0")
+    owned = {Path(path) for path in manifest.distribution_owned} - {Path("config.yaml")}
+    covered = set()
+    files = {}
+    for record in filter(None, records):
+        info, raw_path = record.split(b"\t", 1)
+        mode, _, oid = info.split()
+        path = Path(os.fsdecode(raw_path)[len(base):])
+        selected = {prefix for prefix in owned if prefix == path or prefix in path.parents}
+        if not selected:
+            continue
+        if mode not in {b"100644", b"100755"}:
+            raise ValueError(f"{role}: expected a regular managed file: {path}")
+        data = git(checkout, "cat-file", "blob", oid.decode())
+        files[path] = (hashlib.sha256(data).hexdigest(), mode == b"100755")
+        covered.update(selected)
+    if covered != owned:
+        raise ValueError(f"{role}: managed paths are missing from {revision}.")
+    return files
+
+
+def distributions(source, home, revision):
+    from hermes_cli.profile_distribution import DistributionManifest, read_manifest
+    from hermes_yaml import YAML
+
+    profiles = {}
+    for installed in sorted((home / "profiles").iterdir()):
+        if installed.is_symlink() or not installed.is_dir():
+            continue
+        manifest = read_manifest(installed)
+        source_dir = source / "profiles" / installed.name
+        if not (source_dir / "distribution.yaml").is_file() and manifest is None:
+            continue
+        if manifest is None or manifest.source != str(source_dir):
+            if (source_dir / "distribution.yaml").is_file():
+                raise ValueError(f"{installed.name}: installed from a different Source.")
+            continue
+        role = installed.name
+        raw = git(source, "show", f"{revision}:profiles/{role}/distribution.yaml")
+        expected = DistributionManifest.from_dict(YAML(typ="safe").load(raw.decode()))
+        if expected.name != role or not expected.distribution_owned:
+            raise ValueError(f"{role}: the recorded Source has an invalid manifest.")
+        files = managed_files(source, revision, role, expected)
+        different = []
+        for path, (hash_value, executable) in files.items():
+            target = installed / path
+            if (not target.is_relative_to(installed) or target.resolve() != target
+                    or digest(target) != hash_value or bool(target.stat().st_mode & 0o111) != executable):
+                different.append(str(path))
+        stale = sorted(set(manifest.distribution_owned) - set(expected.distribution_owned))
+        sensitive = {name: digest(installed / name) for name in ("config.yaml", ".env")}
+        installed_config = YAML(typ="safe").load((installed / "config.yaml").read_text()) or {}
+        profiles[role] = {"source": manifest.source, "installed_version": manifest.version,
+                          "expected_version": expected.version, "different_files": different,
+                          "formerly_owned": stale, "local": sensitive,
+                          "hooks": {str(path): checksum for path, (checksum, _) in files.items()
+                                    if "hooks" in path.parts},
+                          "configured_hook_events": sorted(installed_config.get("hooks") or {}),
+                          "graphs": {str(path): checksum for path, (checksum, _) in files.items()
+                                     if "workflows" in path.parts}}
+    if "orchestrator" not in profiles:
+        raise ValueError("Install the orchestrator and its roles from this dedicated Git Source.")
+    return profiles
+
+
+def intake_closed(conn):
+    gate = conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?", (GATE,)).fetchone()
+    if gate is not None and gate[0] != GATE_SQL:
+        raise ValueError("The migration trigger has unexpected contents.")
+    return gate is not None
+
+
+def board_state(conn, home):
+    schema = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    active = [{"card": card, "assignee": assignee, "state": state, "claim": claim}
+              for card, assignee, state, claim in conn.execute(
+                  "SELECT id, assignee, status, current_run_id FROM tasks "
+                  "WHERE status NOT IN ('done', 'archived') OR claim_lock IS NOT NULL ORDER BY id"
+              )]
+    workflow_runs = []
+    if "dev_profiles_p1_runs" in schema:
+        for card, location, run, revision in conn.execute(
+            "SELECT card, location, run_id, revision FROM dev_profiles_p1_runs ORDER BY card"
+        ):
+            receipt = {"card": card, "run_id": run, "revision": revision}
+            if run is not None:
+                root = Path(location) / run
+                if root.resolve() != root or not root.is_relative_to(home) or root.name != run:
+                    raise ValueError(f"{card}: unexpected Workflows run location.")
+                required = {name: digest(root / name) for name in ("run.json", "graph.json")}
+                if not all(required.values()):
+                    raise ValueError(f"{card}: Workflows run or graph missing from its recorded location.")
+                artifacts = [root / "events.jsonl", *sorted((root / "nodes").glob("*.json"))]
+                receipt["artifacts"] = {**required, **{str(path.relative_to(root)): digest(path)
+                                                       for path in artifacts}}
+            workflow_runs.append(receipt)
+    history = hashlib.sha256()
+    for table in HISTORY:
+        if table in schema:
+            history.update(table.encode())
+            for entry in conn.execute(f'SELECT * FROM "{table}" ORDER BY rowid'):
+                history.update(json.dumps(entry, default=str).encode())
+    return {"intake": "closed" if intake_closed(conn) else "open", "active": active,
+            "workflow_runs": workflow_runs, "history_sha256": history.hexdigest()}
+
+
+def matched(profiles):
+    return all(not record["different_files"] and record["installed_version"] == record["expected_version"]
+               for record in profiles.values())
+
+
+def workflows(home, roles):
+    runs = {}
+    for role in roles:
+        profile = home / "profiles" / role
+        if not (profile / "plugins/hermes-workflows").is_dir():
+            continue
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("WF_") or key == "WF_RUNS_ROOT"}
+        env["HERMES_HOME"] = str(profile)
+        raw = subprocess.check_output([sys.executable, "-c", WORKFLOW_PROBE, str(profile)],
+                                      env=env, text=True, timeout=35)
+        runs[role] = json.loads(raw)
+    return runs
+
+
+def verified_revision(source, revision):
+    if not re.fullmatch(r"[a-f0-9]{40}", revision) or git(
+        source, "rev-parse", "--verify", f"{revision}^{{commit}}"
+    ).decode().strip() != revision:
+        raise ValueError("Supply a full verified commit from the local Source.")
+    return revision
+
+
+def require_drained(boards, runs):
+    if any(board["intake"] != "closed" for board in boards.values()):
+        raise ValueError("Close admission before changing the distribution.")
+    if any(board["active"] for board in boards.values()):
+        raise ValueError("Drain outstanding cards and claims before changing the distribution: "
+                         + json.dumps({board: record["active"] for board, record in boards.items()}))
+    unfinished = {role: {run: status for run, status in items.items()
+                         if status not in {"done", "partial", "failed", "stopped"}}
+                  for role, items in runs.items()}
+    if any(unfinished.values()):
+        raise ValueError(f"Drain outstanding Workflows runs before changing the distribution: {unfinished}.")
+
+
+def retired_files(source, home, profiles, previous, current):
+    from hermes_cli.profile_distribution import DistributionManifest
+    from hermes_yaml import YAML
+
+    yaml = YAML(typ="safe")
+    selected = []
+    for role in profiles:
+        manifest_path = f"profiles/{role}/distribution.yaml"
+        if not git(source, "ls-tree", previous, "--", manifest_path):
+            continue
+        old = DistributionManifest.from_dict(yaml.load(git(source, "show", f"{previous}:{manifest_path}").decode()))
+        new = DistributionManifest.from_dict(yaml.load(git(source, "show", f"{current}:{manifest_path}").decode()))
+        newer = managed_files(source, current, role, new)
+        for path, (checksum, executable) in managed_files(source, previous, role, old).items():
+            if path in newer:
+                continue
+            target = home / "profiles" / role / path
+            if not target.exists() and not target.is_symlink():
+                continue
+            if (target.resolve() != target or digest(target) != checksum
+                    or bool(target.stat().st_mode & 0o111) != executable):
+                raise ValueError(f"Preserve locally changed obsolete path: {role}/{path}.")
+            selected.append((role, str(path), target))
+    return selected
+
+
+def apply(args, records):
+    state = {board: board_state(connection, args.home) for board, connection in records.items()}
+    head = current_revision(args.source)
+    revision = verified_revision(args.source, args.target) if args.action == "switch" else head
+    profiles = distributions(args.source, args.home, revision)
+    runs = workflows(args.home, profiles)
+    retired = {}
+    if args.action == "open":
+        if not matched(profiles):
+            raise ValueError("The installed files or versions differ from the current Source.")
+        for board, connection in records.items():
+            if state[board]["intake"] == "closed":
+                connection.execute(f"DROP TRIGGER {GATE}")
+    elif args.action == "switch":
+        require_drained(state, runs)
+        if revision != head:
+            git(args.source, "switch", "--detach", revision)
+        for role, record in profiles.items():
+            if record["installed_version"] != record["expected_version"] or record["different_files"]:
+                subprocess.run([sys.executable, "-m", "hermes_cli.main", "--profile", "default",
+                                "profile", "update", role, "--yes"],
+                               capture_output=True, check=True, timeout=180)
+        if current_revision(args.source) != revision:
+            raise ValueError("The Git Source moved during update. Intake remains closed.")
+        actual = distributions(args.source, args.home, revision)
+        changed_local = [name for name, row in profiles.items() if row["local"] != actual[name]["local"]]
+        mismatched = [name for name, row in actual.items()
+                      if row["different_files"] or row["installed_version"] != row["expected_version"]]
+        if mismatched or changed_local:
+            raise ValueError(f"Profile readback failed. Managed files: {mismatched}; "
+                             f"local settings: {changed_local}. Intake remains closed.")
+        if (any(board_state(connection, args.home) != state[board] for board, connection in records.items())
+                or workflows(args.home, actual) != runs):
+            raise ValueError("Board history changed during update. Intake remains closed.")
+        for role in actual:
+            actual[role]["formerly_owned"] = profiles[role]["formerly_owned"]
+        profiles = actual
+    elif args.action == "retire":
+        require_drained(state, runs)
+        if not matched(profiles):
+            raise ValueError("Finish and verify the current profile update before retiring obsolete files.")
+        previous = verified_revision(args.source, args.previous)
+        selected = retired_files(args.source, args.home, profiles, previous, head)
+        for role, path, target in selected:
+            target.unlink()
+            retired.setdefault(role, []).append(path)
+        if (current_revision(args.source) != head or distributions(args.source, args.home, head) != profiles
+                or workflows(args.home, profiles) != runs
+                or any(board_state(connection, args.home) != state[board] for board, connection in records.items())):
+            raise ValueError("Retirement readback found a changed Source, profile or history. Intake remains closed.")
+    return {"revision": revision, "profiles": profiles, "workflow_states": runs,
+            "retired_files": retired,
+            "boards": {board: board_state(connection, args.home) for board, connection in records.items()}}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for path in ("engine", "home", "source"):
+        parser.add_argument(f"--{path}", required=True, type=Path)
+    parser.add_argument("--engine-source", type=Path, help="Pinned Git checkout used to verify a packaged engine")
+    commands = parser.add_subparsers(dest="action", required=True)
+    for name in ("inventory", "close", "open"):
+        commands.add_parser(name)
+    commands.add_parser("switch").add_argument("--target", required=True)
+    commands.add_parser("retire").add_argument("--previous", required=True)
+    args = parser.parse_args()
+    for key in ("engine", "home", "source"):
+        setattr(args, key, getattr(args, key).resolve(strict=True))
+    if args.source == ROOT or args.source.is_relative_to(args.home) or args.home.is_relative_to(args.source):
+        raise ValueError("Use a separate Git Source checkout and Hermes Home.")
+    if (args.home / "profiles").resolve() != args.home / "profiles":
+        raise ValueError("The Hermes Home must own its profile directory.")
+    verification = [sys.executable, str(ROOT / "scripts/install-p0-runtime"), str(args.engine), "--check"]
+    if args.engine_source is not None:
+        verification.extend(("--upstream", str(args.engine_source.resolve(strict=True))))
+    subprocess.run(verification, stdout=subprocess.DEVNULL, check=True, timeout=40)
+    for key in tuple(os.environ):
+        if key.startswith("HERMES_KANBAN_") or key in {"HERMES_PROFILE", "HERMES_PROFILE_NAME"}:
+            os.environ.pop(key)
+    os.environ["HERMES_HOME"] = str(args.home)
+    os.environ["PYTHONPATH"] = str(args.engine)
+    sys.path.insert(0, str(args.engine))
+    from hermes_cli import kanban_db as kb
+
+    with ExitStack() as stack:
+        if args.action != "inventory":
+            lock = stack.enter_context((args.home / ".dev-profiles-p3.lock").open("a"))
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        boards = {}
+        for board in kb.list_boards():
+            slug = board["slug"]
+            path = kb.kanban_db_path(slug)
+            if not path.is_file():
+                continue
+            if path.resolve() != path or not path.is_relative_to(args.home):
+                raise ValueError("Every board database must belong to this isolated Home.")
+            mode = "ro" if args.action == "inventory" else "rw"
+            conn = stack.enter_context(closing(sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True)))
+            conn.execute("BEGIN" if mode == "ro" else "BEGIN IMMEDIATE")
+            boards[slug] = conn
+        if not boards:
+            raise ValueError("Initialize at least one board in this Home.")
+        if args.action == "close":
+            # The hold must survive incomplete or unreadable migration evidence.
+            for conn in boards.values():
+                if not intake_closed(conn):
+                    conn.execute(GATE_SQL)
+            for conn in boards.values():
+                conn.commit()
+                conn.execute("BEGIN")
+        result = apply(args, boards)
+        for conn in boards.values():
+            conn.commit()
+        # Report presence and equality without printing digests derived from credentials.
+        for record in result["profiles"].values():
+            record["local"] = {name: hash_value is not None for name, hash_value in record["local"].items()}
+        print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

@@ -1,18 +1,8 @@
-plugins:
-  enabled: [hermes-workflows]
 platform_toolsets:
-  cli: [terminal, file, skills, workflows]
+  cli: [terminal, file, skills]
 skills:
   write_approval: true
   project_discovery: false
   auto_load: [review-candidate]
-hooks:
-  pre_llm_call:
-    - command: &review_guard >-
-        python3 -c "import os, runpy; runpy.run_path(os.environ['HERMES_HOME'] + '/skills/review-candidate/scripts/review_guard.py', run_name='__main__')"
-      timeout: 15
-  pre_tool_call:
-    - matcher: '^kanban_complete$'
-      command: *review_guard
-      timeout: 15
-      fail_closed: true
+dev_profiles_p0:
+  review_bases: {}

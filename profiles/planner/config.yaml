@@ -1,6 +1,13 @@
 plugins:
-  enabled: [hermes-workflows]
+  enabled: [hermes-workflows, p1-delivery]
 platform_toolsets:
-  cli: [kanban, skills, workflows]
+  cli: [kanban, p1-delivery]
 skills:
+  project_discovery: false
   write_approval: true
+  auto_load: [plan-delivery]
+dev_profiles_p1:
+  read_resources: {}
+tools:
+  tool_search:
+    enabled: "off"

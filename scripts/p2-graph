@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""Prepare and serve a one-checkout Hermes codebase-memory-mcp pilot."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+from queue import Empty, Queue
+import stat
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
+from threading import Thread
+
+
+VERSION = "0.12.1"
+DIGESTS = {
+    "native": "a36cfa1f5d10d8c4762501d63feef082711aae4704b9e8f9066db52779a8601e",
+    "compose": "6a64e20e2ca8dc15b4a412e981e5aea60804ed3e952d693ab491c93ccd36ed45",
+}
+SERVER = "codebase-memory"
+ROLES = ("developer", "architect")
+TOOLS = ["search_graph", "trace_path", "get_code_snippet", "get_file_outline", "index_status"]
+CONTAINER_ROOT = "/workspace/checkout"
+ROOT = Path(__file__).resolve().parents[1]
+GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}
+DOCKER_CONNECTION_ENV = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
+
+
+def emit(value):
+    print(json.dumps(value, ensure_ascii=False))
+
+
+def profile_fragment(role):
+    if role not in ROLES:
+        raise ValueError("Select developer or architect for the P2 opt-in.")
+    path = ROOT / "profiles" / role / "mcp" / f"{SERVER}.json"
+    config = json.loads(path.read_text())
+    server = config["mcp_servers"][SERVER]
+    tools = {"include": TOOLS, "resources": False, "prompts": False}
+    if (config["cli_toolset"] != f"mcp-{SERVER}" or set(server) != {"enabled", "timeout", "tools"}
+            or server["enabled"] is not True or server["tools"] != tools
+            or type(server["timeout"]) is not int or server["timeout"] < 1):
+        raise ValueError(f"Invalid read-only P2 profile fragment: {path}.")
+    return server
+
+
+def publish_text(path, value):
+    with NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as pending:
+        temporary = Path(pending.name)
+        try:
+            pending.write(value)
+            pending.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def contained(path, root):
+    return path == root or root in path.parents
+
+
+def git_checkout(path):
+    root = subprocess.check_output(
+        ["/usr/bin/git", "-C", str(path), "rev-parse", "--show-toplevel"],
+        text=True, env={"PATH": "/usr/bin:/bin", **GIT_ENV},
+    ).strip()
+    if Path(root).resolve() != path:
+        raise ValueError("Select exactly one Git checkout root.")
+
+
+class MCP:
+    def __init__(self, pilot, *, restricted=True):
+        if restricted:
+            command = [sys.executable, str(Path(__file__).resolve()), "--state", str(pilot.state), "serve"]
+            settings = {}
+        else:
+            command, settings = pilot.command("--ui=false")
+        self.process = subprocess.Popen(command, **settings, stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, text=True)
+        self.responses = Queue()
+        self.request_id = 0
+
+    def __enter__(self):
+        Thread(target=self.read, daemon=True).start()
+        try:
+            self.initialization = self.call(
+                "initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                               "clientInfo": {"name": "hermes-p2", "version": "1"}},
+            )
+            if self.initialization["serverInfo"]["version"] != VERSION:
+                raise ValueError("Unexpected codebase-memory-mcp protocol version.")
+            self.send({"method": "notifications/initialized"})
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.process.stdin.close()
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self.process.stdout.close()
+
+    def read(self):
+        try:
+            for line in self.process.stdout:
+                self.responses.put(json.loads(line))
+        except ValueError:
+            print("MCP wrote invalid JSON on stdout.", file=sys.stderr)
+        finally:
+            self.responses.put(None)
+
+    def send(self, message):
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+        self.process.stdin.flush()
+
+    def call(self, method, params):
+        self.request_id += 1
+        self.send({"id": self.request_id, "method": method, "params": params})
+        while (response := self.next_response()) is not None:
+            if response.get("id") == self.request_id:
+                if "error" in response:
+                    raise ValueError(response["error"])
+                return response["result"]
+        raise ValueError("MCP exited before replying.")
+
+    def next_response(self):
+        try:
+            return self.responses.get(timeout=40)
+        except Empty as error:
+            raise ValueError("MCP timed out before replying.") from error
+
+    def tool(self, name, **arguments):
+        return self.call("tools/call", {"name": name, "arguments": arguments})
+
+
+def relay(pilot):
+    project = pilot.project()
+    with MCP(pilot, restricted=False) as upstream:
+        listing = upstream.call("tools/list", {})["tools"]
+        allowed = {tool["name"]: tool for tool in listing if tool["name"] in TOOLS
+                   and tool["annotations"]["readOnlyHint"]}
+        if set(allowed) != set(TOOLS):
+            raise ValueError("The live MCP does not provide the expected read-only tools.")
+        for tool in allowed.values():
+            schema = tool["inputSchema"]
+            schema.get("properties", {}).pop("project", None)
+            schema["required"] = [field for field in schema.get("required", []) if field != "project"]
+        for line in sys.stdin:
+            try:
+                request = json.loads(line)
+            except ValueError:
+                emit({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error."}})
+                sys.stdout.flush()
+                continue
+            if not isinstance(request, dict):
+                emit({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request."}})
+                sys.stdout.flush()
+                continue
+            if "id" not in request:
+                continue
+            response = {"jsonrpc": "2.0", "id": request["id"]}
+            method = request.get("method")
+            params = request.get("params", {})
+            if method == "initialize":
+                response["result"] = {
+                    "protocolVersion": upstream.initialization["protocolVersion"],
+                    "serverInfo": upstream.initialization["serverInfo"], "capabilities": {"tools": {}},
+                }
+            elif method == "ping":
+                response["result"] = {}
+            elif method == "tools/list":
+                response["result"] = {"tools": list(allowed.values())}
+            elif method == "tools/call" and isinstance(params, dict) and params.get("name") in allowed:
+                arguments = params.get("arguments", {})
+                if not isinstance(arguments, dict) or arguments.get("project", project) != project:
+                    response["error"] = {"code": -32602, "message": "Project is outside this pilot."}
+                else:
+                    try:
+                        pilot.refresh(upstream)
+                        response["result"] = upstream.tool(params["name"], **{**arguments, "project": project})
+                    except ValueError:
+                        response["error"] = {"code": -32603, "message": "Graph query or refresh failed."}
+            else:
+                response["error"] = {"code": -32601, "message": "Method or tool is outside this pilot."}
+            emit(response)
+            sys.stdout.flush()
+
+
+def verify_binary(binary, backend):
+    with binary.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if digest != DIGESTS[backend] or not os.access(binary, os.X_OK):
+        raise ValueError(f"Expected the executable {VERSION} binary for {backend}.")
+
+
+def mac_policy(checkout, state, binary):
+    subpaths = {checkout, *(state / name for name in ("cache", "run", "config"))}
+    system = {
+        "/bin", "/usr/bin", "/usr/lib", "/usr/libexec", "/System/Library",
+        "/System/Volumes/Preboot/Cryptexes/OS", "/Library/Developer/CommandLineTools/usr",
+        "/private/var/db/timezone",
+    }
+    subpaths.update(map(Path, system))
+    literals = {parent for path in subpaths | {binary} for parent in path.parents}
+    literals.update(map(Path, (
+        "/dev/null", "/dev/random", "/dev/urandom", "/dev/dtracehelper",
+        "/private/etc/passwd", "/private/etc/group", "/private/etc/localtime",
+        "/private/etc/ssl/openssl.cnf",
+    )))
+    literals.add(binary)
+
+    def filter_path(kind, path):
+        return f"({kind} {json.dumps(str(path), ensure_ascii=False)})"
+
+    read = [filter_path("subpath", path) for path in sorted(subpaths)]
+    read.extend(filter_path("literal", path) for path in sorted(literals))
+    write = [filter_path("subpath", state / name) for name in ("cache", "run", "config")]
+    socket = filter_path("subpath", state / "run")
+    return "\n".join((
+        "(version 1)", "(allow default)",
+        f"(deny file-read-data (require-not (require-any {' '.join(read)})))",
+        "(deny file-write*)",
+        f"(allow file-write* {' '.join(write)} (literal \"/dev/null\"))",
+        "(deny network*)",
+        f"(allow network* (local unix-socket {socket}))",
+        f"(allow network-outbound (remote unix-socket {socket}))",
+    ))
+
+
+class Pilot:
+    def __init__(self, state, binding):
+        self.state = state
+        self.checkout = Path(binding["checkout"]).resolve(strict=True)
+        self.binary = Path(binding["binary"]).resolve(strict=True)
+        self.backend = binding["backend"]
+        if binding.get("version") != VERSION or self.backend not in DIGESTS:
+            raise ValueError("Binding has a different graph version or backend.")
+        if str(self.checkout) != binding["checkout"] or str(self.binary) != binding["binary"]:
+            raise ValueError("The bound checkout or binary moved.")
+        if any(contained(left, right) for left, right in (
+            (state, self.checkout), (self.checkout, state), (self.binary, state),
+            (self.binary, self.checkout),
+        )):
+            raise ValueError("Checkout, private index directory and binary must be separate.")
+        for path in (state, *(state / name for name in ("cache", "run", "config"))):
+            if path.is_symlink() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
+                raise ValueError(f"Use an owner-only directory: {path}")
+        if self.backend == "native" and (platform.system(), platform.machine()) != ("Darwin", "arm64"):
+            raise ValueError("The native pilot requires macOS arm64 with Seatbelt.")
+        verify_binary(self.binary, self.backend)
+
+    @property
+    def scope(self):
+        return str(self.checkout) if self.backend == "native" else CONTAINER_ROOT
+
+    def command(self, *args, executable=None):
+        if self.backend == "native":
+            settings = {
+                "PATH": "/usr/bin:/bin",
+                "CBM_CACHE_DIR": str(self.state / "cache"),
+                "CBM_RUNTIME_DIR": str(self.state / "run"),
+                "XDG_CONFIG_HOME": str(self.state / "config"),
+                "CBM_ALLOWED_ROOT": self.scope,
+                "CBM_LSP_DISABLED": "1",
+                **GIT_ENV,
+            }
+            if "HOME" in os.environ:
+                settings["HOME"] = os.environ["HOME"]
+            return (["/usr/bin/sandbox-exec", "-p", mac_policy(self.checkout, self.state, self.binary),
+                     executable or str(self.binary), *args],
+                    {"cwd": self.checkout, "env": settings})
+        env = {**os.environ, "P2_CHECKOUT": str(self.checkout), "P2_GRAPH_STATE": str(self.state),
+               "P2_GRAPH_BINARY": str(self.binary)}
+        project = "p2-graph-" + hashlib.sha256(os.fsencode(self.state)).hexdigest()[:12]
+        command = ["docker", "compose", "--env-file", "/dev/null",
+                   "-f", str(ROOT / "compose.p2.yaml"), "-p", project,
+                   "run", "--rm", "-T", "--no-deps", "--pull", "never",
+                   "--entrypoint", executable or "/opt/cbm", "graph", *args]
+        return command, {"env": env}
+
+    def check(self, *args, executable=None):
+        command, settings = self.command(*args, executable=executable)
+        return subprocess.check_output(command, **settings, text=True, timeout=300)
+
+    def prepare(self):
+        # A separately mounted linked worktree may have no accessible shared Git metadata.
+        self.check("config", "set", "watch_non_git", "true")
+        # Native v0.12.1 writes watcher Git stdout to shared /tmp. Refresh on query instead.
+        self.check("config", "set", "auto_watch", "false" if self.backend == "native" else "true")
+        self.check("config", "set", "ui_enabled", "false")
+        revision = self.revision() if self.backend == "native" else None
+        result = json.loads(self.check("cli", "--quiet", "index_repository",
+                                       "--repo-path", self.scope, "--mode", "fast"))
+        self.check_index(result)
+        if revision is not None:
+            publish_text(self.state / "revision", revision)
+        publish_text(self.state / "project", result["project"] + "\n")
+        emit({"version": VERSION, "checkout": str(self.checkout), "project": result["project"],
+              "index_status": result["status"]})
+
+    def project(self):
+        return (self.state / "project").read_text().strip()
+
+    def revision(self):
+        digest = hashlib.sha256()
+        for directory, children, names, descriptor in os.fwalk(self.checkout, follow_symlinks=False):
+            children[:] = sorted(name for name in children if name != ".git")
+            for name in sorted(names):
+                try:
+                    info = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    path = (Path(directory) / name).relative_to(self.checkout)
+                    digest.update(json.dumps([str(path), info.st_size, info.st_mtime_ns,
+                                              info.st_ctime_ns, info.st_ino]).encode())
+        return digest.hexdigest()
+
+    @staticmethod
+    def check_index(result):
+        if result.get("status") not in {"indexed", "already_indexed", "up_to_date", "unchanged"}:
+            raise ValueError("The scoped index did not finish.")
+
+    def refresh(self, upstream):
+        if self.backend != "native":
+            return
+        previous = self.state / "revision"
+        revision = self.revision()
+        if previous.is_file() and previous.read_text() == revision:
+            return
+        reply = upstream.tool("index_repository", repo_path=self.scope, mode="fast")
+        if reply.get("isError"):
+            raise ValueError("Refresh failed.")
+        self.check_index(json.loads(reply["content"][0]["text"]))
+        publish_text(previous, revision)
+
+    def config(self, role="developer"):
+        self.project()
+        server = {**profile_fragment(role), "command": sys.executable,
+                  "args": [str(Path(__file__).resolve()), "--state", str(self.state), "serve"],
+                  "cwd": str(self.checkout)}
+        if self.backend == "compose":
+            # Hermes does not inherit Docker client settings for stdio servers.
+            env = {key: os.environ[key] for key in DOCKER_CONNECTION_ENV if key in os.environ}
+            if env:
+                server["env"] = env
+        return server
+
+    def profile_readback(self, path, role):
+        try:
+            from hermes_yaml import YAML
+        except ImportError as error:
+            raise ValueError("Run --profile-config with the selected Hermes engine's Python.") from error
+        config = YAML(typ="safe").load(path.read_text())
+        server = config.get("mcp_servers", {}).get(SERVER, {})
+        toolsets = config.get("platform_toolsets", {})
+        selected = {surface: list(TOOLS) for surface, names in toolsets.items()
+                    if isinstance(names, list) and f"mcp-{SERVER}" in names}
+        expected = self.config(role)
+        if (set(selected) != {"cli"} or not server.get("enabled", True)
+                or any(server.get(field) != expected.get(field) for field in ("command", "args", "cwd", "tools", "env"))):
+            raise ValueError("The installed profile does not match the CLI-only P2 binding.")
+        model = config.get("model", {})
+        return {"surface_tools": selected, "model": {
+            "provider": model.get("provider"), "name": model.get("default"),
+        } if isinstance(model, dict) else {"name": model}}
+
+    def doctor(self, profile_config, role):
+        project = self.project()
+        with MCP(self) as client:
+            tools = {tool["name"]: tool for tool in client.call("tools/list", {})["tools"]}
+            if set(tools) != set(TOOLS) or any(not tool["annotations"]["readOnlyHint"] for tool in tools.values()):
+                raise ValueError("The live MCP does not provide the expected read-only tools.")
+            reply = client.tool("index_status", project=project, format="json")
+            status = json.loads(reply["content"][0]["text"])
+            if reply.get("isError") or status.get("status") != "ready":
+                raise ValueError("The live MCP cannot read the prepared index.")
+        profile = self.profile_readback(profile_config, role) if profile_config else None
+        emit({"release": VERSION, "backend": self.backend, "checkout": str(self.checkout),
+              "project": project, "mcp_server_tools": sorted(tools), "hermes_cli_allowlist": TOOLS,
+              "mcp_authorization": "verified", "profile": profile,
+              "source": "read-only", "refresh": "before query" if self.backend == "native" else "watcher",
+              "network_policy": "local runtime socket only"
+              if self.backend == "native" else "none", "index_readback": status})
+
+
+def initialize(args):
+    checkout = args.checkout.resolve(strict=True)
+    binary = args.binary.resolve(strict=True)
+    state = args.state
+    git_checkout(checkout)
+    verify_binary(binary, args.backend)
+    if contained(state, checkout) or contained(checkout, state) or contained(binary, state):
+        raise ValueError("Checkout, private index directory and binary must be separate.")
+    state.mkdir(mode=0o700, exist_ok=True)
+    if not state.is_dir() or state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
+        raise ValueError(f"Use an owner-only directory: {state}")
+    binding = {"checkout": str(checkout), "binary": str(binary),
+               "backend": args.backend, "version": VERSION}
+    binding_file = state / "binding.json"
+    with (state / "prepare.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if binding_file.exists() and json.loads(binding_file.read_text()) != binding:
+            raise ValueError("Use a new private state directory for a different binding.")
+        for subdir in ("cache", "run", "config"):
+            (state / subdir).mkdir(mode=0o700, exist_ok=True)
+        pilot = Pilot(state, binding)
+        if not binding_file.exists():
+            publish_text(binding_file, json.dumps(binding))
+        pilot.prepare()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state", required=True, type=Path)
+    sub = parser.add_subparsers(dest="action", required=True)
+    init = sub.add_parser("prepare")
+    init.add_argument("--checkout", required=True, type=Path)
+    init.add_argument("--binary", required=True, type=Path)
+    init.add_argument("--backend", choices=DIGESTS, required=True)
+    sub.add_parser("serve")
+    sub.add_parser("config").add_argument("--role", choices=ROLES, default="developer")
+    doctor = sub.add_parser("doctor")
+    doctor.add_argument("--profile-config", type=Path)
+    doctor.add_argument("--role", choices=ROLES, default="developer")
+    args = parser.parse_args()
+    args.state = args.state.resolve()
+    if args.action == "prepare":
+        initialize(args)
+        return
+    binding = json.loads((args.state / "binding.json").read_text())
+    pilot = Pilot(args.state, binding)
+    if args.action == "config":
+        emit({"mcp_servers": {SERVER: pilot.config(args.role)}, "cli_toolset": f"mcp-{SERVER}"})
+    elif args.action == "doctor":
+        pilot.doctor(args.profile_config, args.role)
+    else:
+        relay(pilot)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

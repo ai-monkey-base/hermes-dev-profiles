@@ -1,9 +1,10 @@
 name: reviewer
-version: "0.3.3"
+version: "0.5.0"
 description: Независимо проверяет рабочие правки штатным ревью Hermes Kanban
-hermes_requires: ">=0.23.5"
+hermes_requires: ">=0.23.6"
 distribution_owned:
   - SOUL.md
   - config.yaml
-  - skills/route-workflows
   - skills/review-candidate
+  - skills/resolve-repo-context
+  - skills/run-verification

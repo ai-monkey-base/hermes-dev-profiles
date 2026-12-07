@@ -1,9 +1,11 @@
 name: architect
-version: "0.2.3"
+version: "0.3.1"
 description: Определяет границы изменения, совместимость и способ восстановления
-hermes_requires: ">=0.23.5"
+hermes_requires: ">=0.23.6"
 distribution_owned:
   - SOUL.md
   - config.yaml
-  - skills/route-workflows
+  - mcp/codebase-memory.json
   - skills/design-impact
+  - workflow_team.json
+  - skills/resolve-repo-context

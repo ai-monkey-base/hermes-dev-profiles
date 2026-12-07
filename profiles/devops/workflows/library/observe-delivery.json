@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "description": "Снимок проверенного CI-объекта с повторной сверкой SHA и попытки"
+  },
+  "graph": {
+    "name": "observe-delivery",
+    "requires_plugin": "1.4.13",
+    "result": "observation",
+    "nodes": [
+      {
+        "id": "observation",
+        "type": "echo",
+        "output": {
+          "readiness": "pending",
+          "reason": "Для наблюдения требуется допущенная карточка DevOps."
+        }
+      }
+    ]
+  }
+}

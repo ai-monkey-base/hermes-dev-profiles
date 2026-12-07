@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Apply the Work profile policy with site-specific settings from a local JSON file."""
+
+import argparse
+import json
+import subprocess
+from pathlib import Path
+
+from hermes_cli.config import atomic_config_replace, require_readable_config_before_write
+
+
+ROLES = ("default", "orchestrator", "planner", "analyst", "architect", "developer",
+         "reviewer", "tester", "devops", "profile-maintainer")
+MULTICA_KEYS = {"cli", "profile", "server_url", "workspace_id", "agent_id"}
+
+
+def string_fields(value, keys):
+    return (isinstance(value, dict) and value.keys() == keys
+            and all(isinstance(item, str) and item.strip() for item in value.values()))
+
+
+def strings(policy, field):
+    value = policy[field]
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+        raise ValueError(f"{field} must be a list of non-empty strings")
+    return value
+
+
+def workspaces(settings):
+    if not isinstance(settings, dict) or not settings:
+        raise ValueError("workspaces must specify at least one Git checkout")
+    resources, bases, tests = {}, {}, {}
+    for location, policy in settings.items():
+        checkout = Path(location)
+        if not checkout.is_absolute() or not checkout.is_dir():
+            raise ValueError(f"Expected an absolute path to a Git checkout: {checkout}")
+        checkout = checkout.resolve()
+        root, commit = subprocess.check_output(
+            ["git", "-C", str(checkout), "rev-parse", "--show-toplevel", "HEAD"], text=True
+        ).splitlines()
+        if Path(root).resolve() != checkout or str(checkout) in resources:
+            raise ValueError(f"Each workspace must name a distinct Git checkout root: {checkout}")
+        if not isinstance(policy, dict):
+            raise ValueError(f"Expected workspace settings for {checkout}")
+        rules = strings(policy, "rule_paths")
+        reads = strings(policy, "read_paths")
+        if any(Path(item).is_absolute() or ".." in Path(item).parts or item == "." for item in rules + reads):
+            raise ValueError("rule_paths and read_paths must be relative to the checkout")
+        for rule in rules:
+            subprocess.run(["git", "-C", str(checkout), "cat-file", "-e", f"{commit}:{rule}"], check=True)
+        resources[str(checkout)] = {"rules_commit": commit, "rule_paths": rules, "read_paths": reads}
+        bases[str(checkout)] = {"commit": commit, "rules": rules}
+        tests[str(checkout)] = strings(policy, "test_commands")
+    return resources, bases, tests
+
+
+def configure(home, settings):
+    model = settings["model"]
+    if not string_fields(model, {"provider", "default"}):
+        raise ValueError("model must specify provider and default")
+    multica = settings.get("multica")
+    if multica is not None and not string_fields(multica, MULTICA_KEYS):
+        raise ValueError("multica must specify the CLI, profile, server URL, workspace ID and agent ID")
+
+    resources, bases, tests = workspaces(settings["workspaces"])
+    paths = {role: home / "profiles" / role / "config.yaml" for role in ROLES[1:]}
+    for path in paths.values():
+        if not path.is_file():
+            raise ValueError(f"Install the profile before applying Work settings: {path}")
+    paths["default"] = home / "config.yaml"
+    configs = {role: require_readable_config_before_write(path) for role, path in paths.items()}
+    for config in configs.values():
+        existing_model = config.get("model")
+        config["model"] = {**(existing_model if isinstance(existing_model, dict) else {}), **model}
+        config.setdefault("terminal", {})["backend"] = "local"
+        config.setdefault("telemetry", {}).setdefault("shared_metrics", {}).update(enabled=False, send=False)
+        config.setdefault("skills", {})["project_discovery"] = False
+
+    configs["default"].setdefault("kanban", {})["dispatch_in_gateway"] = True
+    intake = configs["orchestrator"]["plugins"]["entries"]["kanban-intake"]
+    intake["workspaces"] = list(resources)
+    if multica is not None:
+        intake["multica"] = multica
+    configs["planner"].setdefault("dev_profiles_p1", {})["read_resources"] = resources
+    configs["reviewer"].setdefault("dev_profiles_p0", {})["review_bases"] = bases
+    configs["tester"].setdefault("dev_profiles_p0", {})["test_commands"] = tests
+
+    for role, path in paths.items():
+        atomic_config_replace(path, configs[role])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home", required=True, type=Path)
+    parser.add_argument("--settings", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        configure(args.home.resolve(strict=True), json.loads(args.settings.read_text()))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"Could not configure Work profiles: {error}\n")
+    print(f"Configured {len(ROLES)} Work profiles.")
+
+
+if __name__ == "__main__":
+    main()

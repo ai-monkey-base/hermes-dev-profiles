@@ -9,3 +9,5 @@ state.db*
 memories/
 sessions/
 logs/
+__pycache__/
+/config/work-p1.local.json

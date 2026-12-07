@@ -1,11 +1,18 @@
 {
   "meta": {
     "description": "Проверить поставки профилей Hermes, их навыки или workflow в указанных доверенных репозиториях. Вернуть подтверждённые замечания и предложения для ревью без изменения файлов.",
-    "tags": ["maintenance", "audit"],
+    "tags": [
+      "maintenance",
+      "audit"
+    ],
     "params": {
       "request": {
         "required": true,
         "desc": "Перечислите доверенные каталоги репозиториев и укажите профили, навыки или workflow для аудита."
+      },
+      "inventory": {
+        "required": true,
+        "desc": "Результат scripts/p1 audit-context для согласованного Git-корня и файлов поставки."
       }
     }
   },
@@ -16,33 +23,83 @@
       {
         "id": "inspect",
         "type": "agent",
-        "toolsets": ["terminal", "file", "skills"],
-        "goal": "Ты выполняешь узел уже запущенного workflow. Выполни только порученный шаг.\n\nПроведи аудит по указанному запросу.\n\n{run.request}\n\nОткрой правила каждого указанного репозитория. Проверь Git-ревизию, статус и выбранные файлы поставки. Для workflow сверяй входы, распознаваемые имена ролей и допуски. Работай командами чтения. Каждую находку привяжи к файлу или наблюдаемому результату. Для недоступных данных укажи, какая проверка требуется.",
+        "toolsets": [
+          "todo"
+        ],
+        "goal": "Проведи аудит изолированного снимка поставки. Сравни манифесты, допуски и графы в данных. Сохрани подтверждённые находки с путями и ID ревизии. Если нужного файла нет в снимке, назови его владельцу.\n\nЗапрос\n{run.request}\n\nДоверенные правила и отдельно прочитанные данные\n{run.inventory}",
         "schema": {
           "type": "object",
           "properties": {
-            "revisions": {"type": "array", "items": {"type": "string"}},
-            "findings": {"type": "array", "items": {"type": "string"}},
-            "checks": {"type": "array", "items": {"type": "string"}},
-            "missing_inputs": {"type": "array", "items": {"type": "string"}}
+            "revisions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "missing_inputs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           },
-          "required": ["revisions", "findings", "checks", "missing_inputs"]
+          "required": [
+            "revisions",
+            "findings",
+            "checks",
+            "missing_inputs"
+          ]
         }
       },
       {
         "id": "report",
         "type": "agent",
-        "after": ["inspect"],
-        "toolsets": ["skills"],
+        "after": [
+          "inspect"
+        ],
+        "toolsets": [
+          "todo"
+        ],
         "goal": "Ты выполняешь узел уже запущенного workflow. Выполни только порученный шаг.\n\nСобери отчёт для владельца по результату inspect. Сохрани ревизии и ссылки на свидетельства. Для каждой подтверждённой находки укажи минимальную правку и способ проверить результат. Перечисли проверки, которые ещё нужны. Результат — предложения владельцу для согласования.",
         "schema": {
           "type": "object",
           "properties": {
-            "revisions": {"type": "array", "items": {"type": "string"}},
-            "proposals": {"type": "array", "items": {"type": "string"}},
-            "verification_needed": {"type": "array", "items": {"type": "string"}}
+            "revisions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "proposals": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "verification_needed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           },
-          "required": ["revisions", "proposals", "verification_needed"]
+          "required": [
+            "revisions",
+            "proposals",
+            "verification_needed"
+          ]
         }
       }
     ]

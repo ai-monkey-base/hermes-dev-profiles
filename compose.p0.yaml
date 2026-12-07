@@ -1,0 +1,28 @@
+name: hermes-dev-profiles-p0
+
+services:
+  hermes:
+    image: nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+    command: [--profile, default, gateway, run]
+    environment:
+      HERMES_HOME: /opt/data
+      TERMINAL_ENV: local
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace
+      PYTHONDONTWRITEBYTECODE: "1"
+    network_mode: ${P0_NETWORK_MODE:-bridge}
+    volumes:
+      - p0-home:/opt/data
+      - .:/opt/dev-profiles:ro
+      - type: bind
+        source: ${P0_WORKSPACE:?Set P0_WORKSPACE to the host checkout}
+        target: /workspace
+        bind:
+          create_host_path: false
+      - ${P0_ENGINE:?Set P0_ENGINE to the checked P0 Hermes engine}/dev_profiles_p0:/opt/hermes/dev_profiles_p0:ro
+      - ${P0_ENGINE}/agent/managed_worker.py:/opt/hermes/agent/managed_worker.py:ro
+      - ${P0_ENGINE}/tools/kanban_tools.py:/opt/hermes/tools/kanban_tools.py:ro
+      - ${P0_ENGINE}/tools/calls.py:/opt/hermes/tools/calls.py:ro
+      - ${P0_ENGINE}/hermes_cli/kanban_db.py:/opt/hermes/hermes_cli/kanban_db.py:ro
+
+volumes:
+  p0-home:

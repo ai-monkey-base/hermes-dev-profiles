@@ -1,6 +1,5 @@
-plugins:
-  enabled: [hermes-workflows]
 platform_toolsets:
-  cli: [file, skills, workflows]
+  cli: [todo]
 skills:
+  project_discovery: false
   write_approval: true

@@ -1,0 +1,20 @@
+{
+  "model": {
+    "provider": "openai-codex",
+    "default": "gpt-6.2-sol"
+  },
+  "workspaces": {
+    "/absolute/path/to/checkout": {
+      "rule_paths": ["AGENTS.md"],
+      "read_paths": ["README.md"],
+      "test_commands": ["git diff --check"]
+    }
+  },
+  "multica": {
+    "cli": "/usr/local/bin/multica",
+    "profile": "p1-work",
+    "server_url": "https://multica.example.invalid",
+    "workspace_id": "00000001-0000-4000-8000-000000000001",
+    "agent_id": "00000002-0000-4000-8000-000000000001"
+  }
+}

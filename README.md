@@ -3,7 +3,40 @@
 В `profiles/` находятся дистрибутивы Hermes Agent. Базовый цикл
 использует `planner`, `developer`, `reviewer` и `tester`. Поле
 `distribution_owned` перечисляет файлы, которые Hermes устанавливает из
-каталога роли. Целевая версия пилота — Hermes v0.23.5.
+каталога роли. Для пилота P0 используется Hermes v0.23.6.
+
+## Пилот P0
+
+[Пробный запуск Hermes v0.23.6](docks/hermes-p0-pilot.md) описывает
+именованный `orchestrator`, проверяемый переход в QA, doctor и поставку
+для Native и Compose.
+
+## Пилот P1
+
+[Маршруты и проверки ALFA](docks/hermes-p1-pilot.md) описывают
+`plan-change`, `observe-delivery`, ответ владельца и карты исполнения.
+
+После установки профилей Work заполните локальную копию
+[config/work-p1.example.json](config/work-p1.example.json) в
+`config/work-p1.local.json`. Укажите корни checkout, доверенные файлы и
+команды проверки. Раздел `multica` можно опустить, если привязка уже
+настроена или не нужна. Файл с локальными значениями исключён из Git.
+Примените настройки до запуска gateway с помощью Python целевого Hermes.
+
+```sh
+"$HERMES_PYTHON" scripts/configure-work-profiles \
+  --home "$HERMES_HOME" --settings config/work-p1.local.json
+```
+
+Для контейнерного Work указывайте пути, доступные внутри контейнера.
+Скрипт фиксирует текущую ревизию каждого checkout для правил planner и
+reviewer и заменяет их списки разрешённых ресурсов и команд tester данными
+из локального файла. Выполняйте его при согласованном обновлении этих списков.
+
+## Пилот P2
+
+[Подключение codebase-memory-mcp](docks/hermes-p2-pilot.md) описывает
+явное подключение графа к отдельному профилю `developer` или `architect`.
 
 ## Установка профилей
 
@@ -16,9 +49,9 @@
 ./scripts/install-profile developer
 ```
 
-Команда устанавливает роль штатным `hermes profile install`, а затем
-устанавливает и включает `hermes-workflows` 1.4.13 для этой роли.
-Подставьте имя любого каталога из `profiles/`. Можно повторить команду для
+Команда устанавливает роль штатным `hermes profile install`.
+Профили-владельцы графов также получают `hermes-workflows` 1.4.13.
+Для ролей Workflows подставьте имя из `profiles/`. Для входа P0 используйте руководство выше. Можно повторить команду для
 роли, установленной из этого checkout, чтобы добавить плагин после сбоя
 загрузки. Существующий профиль и его настройки модели сохраняются.
 
@@ -45,28 +78,33 @@ fi
 
 ## Обновление профиля
 
-Hermes запоминает абсолютный путь к исходному каталогу роли. Обновите этот
-Git checkout до нужной ревизии и примените изменившийся профиль.
+Сначала внесите и проверьте изменения в Git по
+[общей процедуре сопровождения](profiles/profile-maintainer/skills/maintain-profile-packages/SKILL.md).
+Сверьте записанный `Source`, доставьте туда проверенную ревизию и примените
+поставку в рабочем Hermes.
 
 ```sh
+hermes profile info reviewer
 hermes profile update reviewer
 hermes profile info reviewer
 ```
 
+Для отдельной репетиции переключения и отката доступен
+[пилот миграции P3](docks/hermes-p3-pilot.md).
+
 Обычное обновление сохраняет установленный `config.yaml`. Примените новые
 `platform_toolsets.cli` и `skills.write_approval` к локальному конфигу роли,
-сохраняя параметры модели и среды. Для `reviewer` также перенесите
-`skills.auto_load`, `skills.project_discovery` и два хука из
-`profiles/reviewer/config.yaml`. Для полной замены конфига есть
+сохраняя параметры модели и среды. Для перехода на P0 примените настройки reviewer из [руководства пилота](docks/hermes-p0-pilot.md#обновление-и-граница-доказательства). Для полной замены конфига есть
 `hermes profile update reviewer --force-config`. После полной замены заново
 проверьте локальные параметры и доступные инструменты в новой сессии.
 
 ### Архитектурный линтер `developer`
 
-Поставка `developer` включает навык `deslop-please` и установщик закреплённого
-[релиза v0.2.0](https://github.com/deterministic-machines/deslop-please/releases/tag/v0.2.0).
-После установки или обновления профиля выполните команды в той же среде,
-где работает его терминал (для локального backend в Docker — внутри контейнера).
+Дополнительный навык `deslop-please` доступен в исходниках профиля. Для
+согласованного проекта скопируйте каталог `skills/deslop-please` из
+`profiles/developer` в установленный профиль `developer`. Затем выполните
+команды в среде, где работает терминал профиля. Установщик использует
+[релиз v0.2.0](https://github.com/deterministic-machines/deslop-please/releases/tag/v0.2.0).
 
 ```sh
 DEVELOPER_CONFIG=$(hermes -p developer config path) &&
@@ -201,8 +239,7 @@ hermes --cli -p developer chat --in "$(pwd -P)"
 ```
 
 В чате запустите `/profile-maintenance` и укажите роль и нужное изменение.
-Навык сверяет файлы поставки, проверяет их
-на отдельном пробном профиле и возвращает точный diff для согласования.
+Навык использует ту же процедуру Git-поставки, что и `profile-maintainer`.
 
 ## Выбор workflow по задаче
 
@@ -221,6 +258,11 @@ Kanban. `route-workflows` проверит библиотеку назначен
 запуск без `--write` проверяет совпадение. [Процедура и приёмка](docks/hermes-workflow-routing-design.md)
 
 ### Единый вход через `default`
+
+Этот раздел описывает прежнюю поставку.
+
+Новые задачи пилота P0 принимает именованный `orchestrator`. Используйте
+[настройки P0](docks/hermes-p0-pilot.md) при переключении входа.
 
 Напишите рабочее задание в чат `default`. Он сверяет каталог установленных
 профилей и их библиотек, выбирает профиль и workflow, затем передаёт исходный
@@ -249,10 +291,13 @@ hermes -p default skills list --enabled-only
 
 ## Исполняемый workflow для `analyst`, `planner` и `devops`
 
+Этот раздел описывает прежний граф `dev-role-handoff` для ранее принятых
+запусков. Новые задачи используют [маршруты P1](docks/hermes-p1-pilot.md).
+
 Граф [dev-role-handoff](profiles/planner/workflows/library/dev-role-handoff.json)
-поставляется в библиотеку профиля `planner`. Каждый узел содержит инструкцию
-роли и схему результата. `workflow_team.json` в профилях определяет допуск к
-узлам. Переходы и условия заданы в графе.
+сохранён в Git для восстановления прежней поставки. Для продолжения уже
+принятой задачи используйте её прежний профиль и сохранённый `run_id`.
+Порядок снятия установленной копии описан в [процедуре P3](docks/hermes-p3-pilot.md).
 
 ```mermaid
 flowchart TD
@@ -314,9 +359,11 @@ Hermes копирует его `config.yaml` и JSON-граф
 
 ## Расширения для пилота
 
-Для задач, где нужен поиск по символам и вызовам, подключите CodeGraph v1.6.7
-к одному checkout в установленном профиле `developer`. Конфигурация, команды
-проверки и отключения приведены в [разделе о карте кода](docks/hermes-dev-profiles-implementation-spec.md#карта-кода-для-агентов).
+Для графа кода доступен локальный пилот `codebase-memory-mcp` v0.12.1. Оператор
+готовит индекс одного checkout и подключает его к пробному профилю Hermes.
+Запуск на Mac и через Compose, проверка и отключение описаны в
+[инструкции P2](docks/hermes-p2-pilot.md).
+CodeGraph v1.6.7 остаётся [эталоном прежнего пилота](docks/hermes-dev-profiles-implementation-spec.md#карта-кода-для-агентов).
 
 Для существующего GitHub PR используйте карточку `release-readiness` с его
 точным URL. `devops` связывает доступные результаты текущего CI с актуальным

@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Add the P0 admission points to a dedicated Hermes v0.23.6 engine checkout."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+PIN = "a6d60eda2aa6d0bf59189a79647ca8e35600a141"
+SOURCE = Path(__file__).resolve().parents[1] / "runtime" / "p0"
+PATCHES = {
+    "agent/managed_worker.py": (
+        "b4548384ead02ee526307728126bb99e8c11ce56a5b491297b3323a9017a126c",
+        (
+            ("\ndef execute(frame, channel, controls_in=None):",
+             "\nDEV_PROFILES_P0 = 1\n\ndef execute(frame, channel, controls_in=None):"),
+            ("    register_worker_hooks(policy)\n", """    from dev_profiles_p0 import managed_launch
+    trusted_review, trusted_rules, worker_toolsets = managed_launch(frame, policy)
+    register_worker_hooks(policy)
+"""),
+            ("    controls = WorkerControls(channel, frame['route'], controls_in)",
+             """    if trusted_rules:
+        construct['ephemeral_system_prompt'] = '\\n\\n'.join(filter(None, (
+            construct.get('ephemeral_system_prompt'), trusted_rules)))
+    controls = WorkerControls(channel, frame['route'], controls_in)"""),
+            ("enabled_toolsets=list(policy.toolsets), max_iterations=policy.max_turns,",
+             "enabled_toolsets=worker_toolsets, max_iterations=policy.max_turns,"),
+            ("skip_context_files=policy.ignore_rules, load_soul_identity=not policy.ignore_rules,",
+             "skip_context_files=trusted_review or policy.ignore_rules, load_soul_identity=trusted_review or not policy.ignore_rules,"),
+            ("skip_memory=policy.ignore_rules, skip_background_review=True, quiet_mode=True,",
+             "skip_memory=trusted_review or policy.ignore_rules, skip_background_review=True, quiet_mode=True,"),
+        ),
+    ),
+    "tools/kanban_tools.py": (
+        "fc850e7b25709f8e5b756c979e884072cfcd8fc1d17b022314136fd19cd63592",
+        (
+            ('\n@_kanban_handler("kanban_complete")',
+             '\nDEV_PROFILES_P0 = 1\n\n@_kanban_handler("kanban_complete")'),
+            ('        _goal_gate("kanban_complete", task, tid, (summary or result or "").strip())',
+             '''        from dev_profiles_p0 import metadata_for_transition
+        metadata = metadata_for_transition(conn, kb, task, _worker_run_id(tid), "complete", metadata)
+        _goal_gate("kanban_complete", task, tid, (summary or result or "").strip())'''),
+            ('        _goal_gate("kanban_request_review", kb.get_task(conn, tid), tid, summary)',
+             '''        from dev_profiles_p0 import metadata_for_transition
+        task = kb.get_task(conn, tid)
+        metadata = metadata_for_transition(conn, kb, task, _worker_run_id(tid), "review", metadata, reviewer)
+        _goal_gate("kanban_request_review", task, tid, summary)'''),
+        ),
+    ),
+    "tools/calls.py": (
+        "45cc483e30ee48caf0eefc7d1f4622c1c491500d1f0a550141c9cc6df45b25d4",
+        (
+            ("\ndef handle_function_call(", "\nDEV_PROFILES_P0 = 1\n\ndef handle_function_call("),
+            ('        # Any non-read/search tool resets', """        from dev_profiles_p0 import check_tool, observe_tool
+        check_tool(function_name, function_args)
+
+        # Any non-read/search tool resets"""),
+            ('        duration_ms = _elapsed_ms(start)\n        _emit(result, duration_ms=duration_ms)',
+             """        observe_tool(function_name, function_args, result)
+        duration_ms = _elapsed_ms(start)
+        _emit(result, duration_ms=duration_ms)"""),
+        ),
+    ),
+    "hermes_cli/kanban_db.py": (
+        "d0aa3f493a335d342bf252ceb24726ab163ce6fdd8d8a72d9a5991e872437f02",
+        (
+            ("    fire_lifecycle_hook: bool = True, force: bool = False,\n) -> bool:",
+             "    fire_lifecycle_hook: bool = True, force: bool = False, p0_manual=None,\n) -> bool:"),
+            ('        prior_status = trow["status"] if trow else None',
+             '''        prior_status = trow["status"] if trow else None
+        if p0_manual is not None:
+            import sys
+            from dev_profiles_p0 import manual_metadata
+            # This explicit local-operator entry carries a candidate and the reviewed handoff.
+            metadata = manual_metadata(conn, sys.modules[__name__], get_task(conn, task_id), *p0_manual)'''),
+            ('        event_summary = handoff_summary',
+             '''        if p0_manual is not None:
+            _append_event(conn, task_id, "dev_profiles_p0_manual_approval", metadata, run_id=run_id)
+        event_summary = handoff_summary'''),
+        ),
+    ),
+}
+P1_PATCHES = {
+    "hermes_cli/kanban_db.py": (
+        ("def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:",
+         '''def active_block_receipt(conn: sqlite3.Connection, task_id: str) -> Optional[sqlite3.Row]:
+    if _task_status(conn, task_id) != "blocked":
+        return None
+    latest = conn.execute(
+        "SELECT id, kind, payload FROM task_events WHERE task_id = ? "
+        "AND kind IN ('blocked', 'unblocked', 'claimed', 'scheduled', 'block_loop_detected') "
+        "ORDER BY id DESC LIMIT 1", (task_id,),
+    ).fetchone()
+    return latest if latest and latest["kind"] == "blocked" else None
+
+
+def unblock_task(conn: sqlite3.Connection, task_id: str, *, expected_block_id: Optional[int] = None) -> bool:'''),
+        ('''    with write_txn(conn):
+        resume_status = (
+''', '''    with write_txn(conn):
+        if expected_block_id is not None:
+            event = active_block_receipt(conn, task_id)
+            if event is None or event["id"] != expected_block_id:
+                return False
+        resume_status = (
+'''),
+    ),
+}
+COMBINED_PATCHES = {
+    "hermes_cli/kanban_db.py": (
+        ("    _flag_phantom_prose_refs(conn, task_id, run_id, summary, result, verified_cards)",
+         """    proof = metadata.get("dev_profiles_p0") if isinstance(metadata, dict) else None
+    if expected_run_id is not None and run_id == expected_run_id and isinstance(proof, dict) and proof.get("test_outcome") == "passed":
+        import sys
+        from dev_profiles_p0.p1.combined import after_qa
+        after_qa(conn, sys.modules[__name__], task_id, run_id)
+    _flag_phantom_prose_refs(conn, task_id, run_id, summary, result, verified_cards)"""),
+    ),
+}
+
+
+def pinned_file(engine, relative, checksum):
+    original = subprocess.check_output(["git", "-C", engine, "show", f"{PIN}:{relative}"])
+    if hashlib.sha256(original).hexdigest() != checksum:
+        raise ValueError(f"Unexpected bytes in the pinned source: {relative}")
+    return original
+
+
+def patched(original, relative, replacements):
+    updated = original.decode()
+    for before, after in replacements:
+        if updated.count(before) != 1:
+            raise ValueError(f"Unexpected overlay anchor in {relative}.")
+        updated = updated.replace(before, after)
+    return updated.encode()
+
+
+def install(engine, check_only, upstream=None):
+    reference = upstream or engine
+    head = subprocess.check_output(["git", "-C", reference, "rev-parse", "HEAD"], text=True).strip()
+    if head != PIN:
+        raise ValueError(f"Use a dedicated Hermes checkout at {PIN}.")
+    overlay = engine / "dev_profiles_p0"
+    updates = {}
+    for relative, (checksum, replacements) in PATCHES.items():
+        path = engine / relative
+        original = pinned_file(reference, relative, checksum)
+        p0 = patched(original, relative, replacements)
+        p1_overlay = patched(p0, relative, P1_PATCHES.get(relative, ()))
+        expected = patched(p1_overlay, relative, COMBINED_PATCHES.get(relative, ()))
+        if path.is_symlink() or path.read_bytes() not in (original, p0, p1_overlay, expected):
+            raise ValueError(f"Preserve the existing changes in {relative}.")
+        updates[path] = expected
+    for name in ("__init__.py", "candidate.py"):
+        updates[overlay / name] = (SOURCE / name).read_bytes()
+    p1 = SOURCE.parent / "p1"
+    for path in sorted(p1.glob("*.py")):
+        updates[overlay / "p1" / path.name] = path.read_bytes()
+    for path in sorted((SOURCE.parents[1] / "maps").glob("*.json")):
+        updates[overlay / "p1" / "maps" / path.name] = path.read_bytes()
+    report = {"hermes_commit": PIN, "contract_version": 1,
+              "files": {str(path.relative_to(engine)): hashlib.sha256(data).hexdigest()
+                        for path, data in updates.items()}}
+    updates[overlay / "runtime.json"] = (json.dumps(report, sort_keys=True) + "\n").encode()
+    if overlay.is_symlink() or any(path.is_symlink() for path in updates):
+        raise ValueError("The runtime overlay requires regular files.")
+    if check_only:
+        for path, expected in updates.items():
+            if not path.is_file() or path.read_bytes() != expected:
+                raise ValueError(f"The runtime overlay is incomplete: {path.relative_to(engine)}")
+        return
+    overlay.mkdir(exist_ok=True)
+    for path, expected in updates.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file() and path.read_bytes() == expected:
+            continue
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.p0-", delete=False) as stream:
+            temporary = Path(stream.name)
+            try:
+                stream.write(expected)
+                stream.close()
+                if path.exists():
+                    shutil.copymode(path, temporary)
+                else:
+                    temporary.chmod(0o644)
+                temporary.replace(path)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("engine", type=Path)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--upstream", type=Path, help="Pinned Git checkout used to verify a packaged engine")
+    args = parser.parse_args()
+    if args.upstream is not None and not args.check:
+        parser.error("--upstream is only supported with --check.")
+    try:
+        upstream = args.upstream.resolve(strict=True) if args.upstream is not None else None
+        install(args.engine.resolve(strict=True), args.check, upstream)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"{error}\n")
+    print(f"Hermes P0 runtime v1 verified at {PIN}.")

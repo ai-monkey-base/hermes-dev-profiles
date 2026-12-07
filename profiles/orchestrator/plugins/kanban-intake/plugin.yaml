@@ -1,0 +1,4 @@
+name: kanban-intake
+version: "0.2.0"
+description: Проверяет входящие поручения разработки и записывает их в Kanban.
+provides_tools: [orchestrator_submit, orchestrator_status, orchestrator_multica_issue]
