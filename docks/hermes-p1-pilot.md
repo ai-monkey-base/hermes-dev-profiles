@@ -9,9 +9,9 @@ hermes-workflows 1.4.13 на ревизии `9d84714f00b7afd7fb69fdecc96139b956a
 
 Обновите адаптер командой `scripts/install-p0-runtime "$P0_ENGINE"` и
 проверьте `--check`. Установите [профили P0](hermes-p0-pilot.md#native), затем
-добавьте `devops` из `pilots/p0/profiles/devops`, `analyst` и `architect` из
-`profiles/`. Настройте пилотный приём и включите `hermes-workflows` у `planner`
-и `devops`. Для `analyst` и `architect`
+добавьте `devops`, `analyst` и `architect` из `pilots/p0/profiles/` в тот же
+выделенный Home. Настройте пилотный приём и включите `hermes-workflows`
+у `planner` и `devops`. Для `analyst` и `architect`
 согласие на участие от `planner` доставляется через `workflow_team.json`.
 Закреплённый плагин подключается штатной командой.
 
