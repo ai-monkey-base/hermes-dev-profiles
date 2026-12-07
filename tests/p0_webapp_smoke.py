@@ -121,7 +121,7 @@ def main():
     HOME.mkdir()
     repo = Path(__file__).resolve().parents[1]
     for role in ("developer", "reviewer", "tester"):
-        cli("profile", "install", str(repo / "profiles" / role), "--yes")
+        cli("profile", "install", str(repo / "pilots/p0/profiles" / role), "--yes")
     trust = seed_checkout()
     port = available_port()
     local_credentials = {"auth": {"adopt_external_logins": False}}

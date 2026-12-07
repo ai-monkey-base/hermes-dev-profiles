@@ -1,5 +1,5 @@
 platform_toolsets:
-  cli: [todo]
+  cli: [file, skills]
 skills:
   project_discovery: false
   write_approval: true

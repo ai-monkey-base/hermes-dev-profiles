@@ -8,13 +8,32 @@ hermes-workflows 1.4.13 на ревизии `9d84714f00b7afd7fb69fdecc96139b956a
 ## Установка и выбор маршрута
 
 Обновите адаптер командой `scripts/install-p0-runtime "$P0_ENGINE"` и
-проверьте `--check`. Установите [`orchestrator` для пилота](hermes-p0-pilot.md#native)
-из `pilots/p0/profiles/orchestrator`, остальные роли — из `profiles/`.
-Настройте пилотный приём и включите hermes-workflows у `planner` и `devops`.
-Для `analyst` и `architect`
+проверьте `--check`. Установите [профили P0](hermes-p0-pilot.md#native), затем
+добавьте `devops` из `pilots/p0/profiles/devops`, `analyst` и `architect` из
+`profiles/`. Настройте пилотный приём и включите `hermes-workflows` у `planner`
+и `devops`. Для `analyst` и `architect`
 согласие на участие от `planner` доставляется через `workflow_team.json`.
+Закреплённый плагин подключается штатной командой.
+
+```sh
+for role in planner devops; do
+  "$P0_PYTHON" -m hermes_cli.main -p "$role" plugins install hermes-workflows \
+    --ref 9d84714f00b7afd7fb69fdecc96139b956a6f37f --enable
+done
+```
+
 Запустите `plugins doctor` из обоих профилей-владельцев и восстановите
 `sdlc-review` в профиле ревьюера штатной командой из P0.
+
+Для отдельной установки Work заполните локальную копию
+[`config/work-p1.example.json`](../config/work-p1.example.json) путями,
+разрешёнными файлами и командами проверки. В контейнере используйте пути
+из контейнера. После установки ролей примените настройки в его Home.
+
+```sh
+"$P0_PYTHON" scripts/configure-work-profiles \
+  --home "$HERMES_HOME" --settings config/work-p1.local.json
+```
 
 В `planner/config.yaml` установите `dev_profiles_p1.read_resources`.
 Ключом служит точный Git-корень. Поля допуска содержат `read_paths`
@@ -48,6 +67,10 @@ hermes-workflows 1.4.13 на ревизии `9d84714f00b7afd7fb69fdecc96139b956a
 `developer`, `reviewer` и `tester`.
 
 ### Контракт плана
+
+Для последовательной работы в одной копии используйте обычные зависимости
+Kanban по [базовому циклу](../README.md#пилот-kanban). Параллельный режим ниже
+предназначен для нескольких одновременных записей в одну копию.
 
 Новый `plan_delivery` закрепляет каждый изменяемый файл за одной частью
 через относительные `write_paths`. `after` задаёт зависимость между

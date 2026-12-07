@@ -68,9 +68,16 @@ def configure(home, settings):
     for path in paths.values():
         if not path.is_file():
             raise ValueError(f"Install the profile before applying Work settings: {path}")
-    intake_profile = read_manifest(paths["orchestrator"].parent)
-    if intake_profile is None or "plugins/kanban-intake" not in intake_profile.distribution_owned:
-        raise ValueError("Install pilots/p0/profiles/orchestrator in the Work Home before applying Work settings.")
+    pilot = Path(__file__).resolve().parents[1] / "pilots/p0/profiles"
+    for package in sorted(pilot.iterdir()):
+        expected = read_manifest(package)
+        if expected is None:
+            continue
+        installed = read_manifest(paths[expected.name].parent)
+        if installed is None or installed.version != expected.version or (
+            set(installed.distribution_owned) != set(expected.distribution_owned)
+        ):
+            raise ValueError(f"Install pilots/p0/profiles/{expected.name} in the Work Home.")
     paths["default"] = home / "config.yaml"
     configs = {role: require_readable_config_before_write(path) for role, path in paths.items()}
     for config in configs.values():

@@ -103,8 +103,8 @@ def distributions(source, home, revision):
             continue
         manifest = read_manifest(installed)
         source_dir = source / "profiles" / installed.name
-        pilot = source / "pilots/p0/profiles/orchestrator"
-        if installed.name == "orchestrator" and manifest and manifest.source == str(pilot):
+        pilot = source / "pilots/p0/profiles" / installed.name
+        if manifest and manifest.source == str(pilot):
             source_dir = pilot
         if not (source_dir / "distribution.yaml").is_file() and manifest is None:
             continue

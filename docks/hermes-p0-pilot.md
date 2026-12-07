@@ -23,9 +23,8 @@ export PYTHONPATH="$P0_ENGINE"
 export TERMINAL_ENV=local
 ./scripts/install-p0-runtime "$P0_ENGINE"
 ./scripts/install-p0-runtime "$P0_ENGINE" --check
-"$P0_PYTHON" -m hermes_cli.main profile install "$PWD/pilots/p0/profiles/orchestrator" --yes
-for role in developer reviewer tester planner; do
-  "$P0_PYTHON" -m hermes_cli.main profile install "$PWD/profiles/$role" --yes
+for role in orchestrator developer reviewer tester planner; do
+  "$P0_PYTHON" -m hermes_cli.main profile install "$PWD/pilots/p0/profiles/$role" --yes
 done
 "$P0_PYTHON" -m hermes_cli.main -p reviewer skills reset sdlc-review --restore --yes
 "$P0_PYTHON" -m hermes_cli.main kanban init
@@ -149,11 +148,9 @@ P0_FAKE_LLM="$P0_ENGINE/tests/fakes/fake_llm_provider.py" \
 Git-метаданные. Для первого прогона используйте обычный Git checkout.
 
 ```sh
-docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/pilots/p0/profiles/orchestrator --yes
-docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/profiles/developer --yes
-docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/profiles/reviewer --yes
-docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/profiles/tester --yes
-docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/profiles/planner --yes
+for role in orchestrator developer reviewer tester planner; do
+  docker compose -f compose.p0.yaml run --rm hermes profile install "/opt/dev-profiles/pilots/p0/profiles/$role" --yes
+done
 docker compose -f compose.p0.yaml run --rm hermes -p reviewer skills reset sdlc-review --restore --yes
 docker compose -f compose.p0.yaml run --rm hermes kanban init
 ```

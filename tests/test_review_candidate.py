@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 PROFILE_REPO = Path(__file__).resolve().parents[1]
-REVIEW_GUARD = PROFILE_REPO / "profiles/reviewer/skills/review-candidate/scripts/review_guard.py"
+REVIEW_GUARD = PROFILE_REPO / "pilots/p0/profiles/reviewer/skills/review-candidate/scripts/review_guard.py"
 TRUSTED_REF = "refs/worktree/hermes/review-base"
 
 

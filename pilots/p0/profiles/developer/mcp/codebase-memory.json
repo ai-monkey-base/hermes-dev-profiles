@@ -1,0 +1,14 @@
+{
+  "cli_toolset": "mcp-codebase-memory",
+  "mcp_servers": {
+    "codebase-memory": {
+      "enabled": true,
+      "timeout": 35,
+      "tools": {
+        "include": ["search_graph", "trace_path", "get_code_snippet", "get_file_outline", "index_status"],
+        "resources": false,
+        "prompts": false
+      }
+    }
+  }
+}

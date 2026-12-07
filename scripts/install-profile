@@ -45,7 +45,7 @@ def main():
     if installed_source != str(source):
         raise SystemExit(f"Profile '{role}' was installed from a different source. Profile unchanged.")
 
-    if role not in {"planner", "devops", "profile-maintainer"}:
+    if role != "profile-maintainer":
         return
 
     plugin_dir = target / "plugins" / WORKFLOWS
@@ -60,11 +60,6 @@ def main():
         hermes(role, "plugins", "enable", WORKFLOWS)
     else:
         hermes(role, "plugins", "install", WORKFLOWS, "--ref", WORKFLOWS_COMMIT, "--enable")
-
-    if role in {"planner", "devops"}:
-        hermes(role, "plugins", "doctor", WORKFLOWS, "--ci")
-        hermes(role, "plugins", "doctor", "p1-delivery", "--ci")
-        return
 
     result = hermes(role, "config", "get", "platform_toolsets.cli", "--json", capture=True, check=False)
     if result.returncode:

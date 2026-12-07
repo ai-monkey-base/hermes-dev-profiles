@@ -89,11 +89,4 @@ cp -R "$repo/shared/$skill/." "$target/"
 hermes -p default skills list --enabled-only | grep "$skill"
 ```
 
-В прежней схеме маршрутизации из чата `default` выбор workflow выполняет `route-profile-tasks` с правилом в `SOUL.md`.
-
-```sh
-/opt/hermes/.venv/bin/python "$repo/scripts/install-default-routing.py" --home /opt/data
-hermes -p default skills list --enabled-only | grep route-profile-tasks
-```
-
-Откройте новый чат `default`. Явный вызов навыка — `/имя-навыка`. [Единая точка входа](README.md#единый-вход-через-default)
+История прежнего маршрута собрана в [руководстве по миграции](docks/hermes-workflow-routing-design.md#история-миграции-входа-через-default).

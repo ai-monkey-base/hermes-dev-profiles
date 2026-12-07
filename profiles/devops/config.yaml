@@ -1,14 +1,9 @@
-plugins:
-  enabled: [hermes-workflows, p1-delivery]
 platform_toolsets:
-  cli: [p1-delivery]
+  cli: [terminal, skills]
 skills:
   project_discovery: false
   write_approval: true
   auto_load: [release-readiness]
-dev_profiles_p1:
-  targets: {}
-  release_links: {}
 tools:
   tool_search:
     enabled: "off"
