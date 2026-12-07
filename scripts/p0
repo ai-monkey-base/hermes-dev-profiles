@@ -22,13 +22,14 @@ def doctor(engine, root):
     from hermes_cli.config import read_user_config_raw
 
     require_runtime()
+    repo = Path(__file__).resolve().parents[1]
     roles = ("orchestrator", "developer", "reviewer", "tester")
     profiles = {}
     for role in roles:
         home = root / "profiles" / role
         installed = read_user_config_raw(home / "distribution.yaml")
-        source = read_user_config_raw(Path(__file__).resolve().parents[1] /
-                                      "profiles" / role / "distribution.yaml")
+        source_root = repo / "pilots/p0" if role == "orchestrator" else repo
+        source = read_user_config_raw(source_root / "profiles" / role / "distribution.yaml")
         if not installed or installed.get("version") != source.get("version"):
             raise ValueError(f"{role}: expected installed distribution {source.get('version')}.")
         config = read_user_config_raw(home / "config.yaml")

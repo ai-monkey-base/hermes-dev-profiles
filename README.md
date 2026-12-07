@@ -30,7 +30,8 @@ hermes chat
 
 [Пробный запуск Hermes v0.23.6](docks/hermes-p0-pilot.md) описывает
 отдельное окружение с проверяемым переходом в QA, doctor и дополнительным
-плагином приёма для Native и Compose.
+плагином приёма для Native и Compose. Для этого окружения используется
+отдельная поставка [`pilots/p0/profiles/orchestrator`](pilots/p0/profiles/orchestrator).
 
 ## Пилот P1
 
@@ -122,8 +123,11 @@ hermes profile info reviewer
 
 При переходе `orchestrator` с пилотного приёма на штатный после обновления
 замените `kanban-intake` на `kanban` в настройках `platform_toolsets` для
-`cli`, `acp` и `desktop`. Отключите плагин `kanban-intake`, отключите навык
-`route-profile-tasks` и уберите его из `skills.auto_load`. Откройте новый чат.
+`cli`, `acp` и `desktop`. Уберите `kanban-intake` из `plugins.enabled`,
+`plugins.disabled` и `plugins.entries`, а `route-profile-tasks` из
+`skills.auto_load` и `skills.disabled`. Перенесите оставшиеся каталоги
+`plugins/kanban-intake` и `skills/route-profile-tasks` из Home этого профиля
+в резервную копию. Откройте новый чат.
 
 ### Архитектурный линтер `developer`
 

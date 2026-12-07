@@ -70,8 +70,8 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def managed_files(checkout, revision, role, manifest):
-    base = f"profiles/{role}/"
+def managed_files(checkout, revision, profile_path, manifest):
+    base = f"{profile_path.as_posix()}/"
     records = git(checkout, "ls-tree", "-r", "-z", revision, "--", base).split(b"\0")
     owned = {Path(path) for path in manifest.distribution_owned} - {Path("config.yaml")}
     covered = set()
@@ -84,12 +84,12 @@ def managed_files(checkout, revision, role, manifest):
         if not selected:
             continue
         if mode not in {b"100644", b"100755"}:
-            raise ValueError(f"{role}: expected a regular managed file: {path}")
+            raise ValueError(f"{manifest.name}: expected a regular managed file: {path}")
         data = git(checkout, "cat-file", "blob", oid.decode())
         files[path] = (hashlib.sha256(data).hexdigest(), mode == b"100755")
         covered.update(selected)
     if covered != owned:
-        raise ValueError(f"{role}: managed paths are missing from {revision}.")
+        raise ValueError(f"{manifest.name}: managed paths are missing from {revision}.")
     return files
 
 
@@ -103,6 +103,9 @@ def distributions(source, home, revision):
             continue
         manifest = read_manifest(installed)
         source_dir = source / "profiles" / installed.name
+        pilot = source / "pilots/p0/profiles/orchestrator"
+        if installed.name == "orchestrator" and manifest and manifest.source == str(pilot):
+            source_dir = pilot
         if not (source_dir / "distribution.yaml").is_file() and manifest is None:
             continue
         if manifest is None or manifest.source != str(source_dir):
@@ -110,11 +113,12 @@ def distributions(source, home, revision):
                 raise ValueError(f"{installed.name}: installed from a different Source.")
             continue
         role = installed.name
-        raw = git(source, "show", f"{revision}:profiles/{role}/distribution.yaml")
+        profile_path = source_dir.relative_to(source)
+        raw = git(source, "show", f"{revision}:{profile_path.as_posix()}/distribution.yaml")
         expected = DistributionManifest.from_dict(YAML(typ="safe").load(raw.decode()))
         if expected.name != role or not expected.distribution_owned:
             raise ValueError(f"{role}: the recorded Source has an invalid manifest.")
-        files = managed_files(source, revision, role, expected)
+        files = managed_files(source, revision, profile_path, expected)
         different = []
         for path, (hash_value, executable) in files.items():
             target = installed / path
@@ -225,14 +229,15 @@ def retired_files(source, home, profiles, previous, current):
 
     yaml = YAML(typ="safe")
     selected = []
-    for role in profiles:
-        manifest_path = f"profiles/{role}/distribution.yaml"
+    for role, profile in profiles.items():
+        profile_path = Path(profile["source"]).relative_to(source)
+        manifest_path = f"{profile_path.as_posix()}/distribution.yaml"
         if not git(source, "ls-tree", previous, "--", manifest_path):
             continue
         old = DistributionManifest.from_dict(yaml.load(git(source, "show", f"{previous}:{manifest_path}").decode()))
         new = DistributionManifest.from_dict(yaml.load(git(source, "show", f"{current}:{manifest_path}").decode()))
-        newer = managed_files(source, current, role, new)
-        for path, (checksum, executable) in managed_files(source, previous, role, old).items():
+        newer = managed_files(source, current, profile_path, new)
+        for path, (checksum, executable) in managed_files(source, previous, profile_path, old).items():
             if path in newer:
                 continue
             target = home / "profiles" / role / path

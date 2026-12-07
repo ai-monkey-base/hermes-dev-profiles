@@ -18,6 +18,7 @@ from hermes_yaml import YAML
 ROOT, HOME, APP, FAKE = support.ROOT, support.HOME, support.PREPARED, support.FAKE
 REPO = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "source"
+PILOT_ORCHESTRATOR = SOURCE / "pilots/p0/profiles/orchestrator"
 ENGINE = Path(os.environ["PYTHONPATH"]).resolve()
 CRITERIA = [{"id": "C1", "expected": "Return one result.", "negative": "Duplicates are rejected.",
              "control": "A distinct key is accepted.", "source": "approved.txt"}]
@@ -34,6 +35,8 @@ def commit(path, message):
 def snapshots():
     YAML_SAFE = YAML(typ="safe")
     shutil.copytree(REPO / "profiles", SOURCE / "profiles", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO / "pilots/p0/profiles/orchestrator", PILOT_ORCHESTRATOR,
+                    ignore=shutil.ignore_patterns("__pycache__"))
     support.command("git", "init", "-q", cwd=SOURCE)
     planner = SOURCE / "profiles/planner"
     manifest_path = planner / "distribution.yaml"
@@ -43,8 +46,8 @@ def snapshots():
     graph_path = planner / "workflows/library/plan-change.json"
     graph = json.loads(graph_path.read_text())
     original_goal = graph["graph"]["nodes"][0]["goal"]
-    intake = SOURCE / "profiles/orchestrator/plugins/kanban-intake/__init__.py"
-    intake_manifest = SOURCE / "profiles/orchestrator/distribution.yaml"
+    intake = PILOT_ORCHESTRATOR / "plugins/kanban-intake/__init__.py"
+    intake_manifest = PILOT_ORCHESTRATOR / "distribution.yaml"
     current_intake, current_intake_manifest = intake.read_text(), intake_manifest.read_text()
     start = current_intake.index("        if conn.execute(\n            \"SELECT 1 FROM sqlite_master WHERE type='trigger'")
     end = current_intake.index("        roles =", start)
@@ -85,7 +88,8 @@ def main():
     previous, candidate = snapshots()
     roles = sorted(path.parent.name for path in (SOURCE / "profiles").glob("*/distribution.yaml"))
     for role in roles:
-        support.cli("profile", "install", str(SOURCE / "profiles" / role), "--yes")
+        package = PILOT_ORCHESTRATOR if role == "orchestrator" else SOURCE / "profiles" / role
+        support.cli("profile", "install", str(package), "--yes")
     actual_plugin = Path(os.environ["P3_WORKFLOWS_SOURCE"])
     for role in ("planner", "devops", "profile-maintainer"):
         plugin = HOME / "profiles" / role / "plugins/hermes-workflows"

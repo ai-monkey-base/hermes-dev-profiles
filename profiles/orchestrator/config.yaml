@@ -2,11 +2,8 @@ platform_toolsets:
   cli: [kanban]
   acp: [kanban]
   desktop: [kanban]
-plugins:
-  disabled: [kanban-intake]
 skills:
   project_discovery: false
-  disabled: [route-profile-tasks]
 tools:
   tool_search:
     enabled: "off"

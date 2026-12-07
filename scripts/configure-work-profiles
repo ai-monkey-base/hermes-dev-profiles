@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from hermes_cli.config import atomic_config_replace, require_readable_config_before_write
+from hermes_cli.profile_distribution import read_manifest
 
 
 ROLES = ("default", "orchestrator", "planner", "analyst", "architect", "developer",
@@ -67,6 +68,9 @@ def configure(home, settings):
     for path in paths.values():
         if not path.is_file():
             raise ValueError(f"Install the profile before applying Work settings: {path}")
+    intake_profile = read_manifest(paths["orchestrator"].parent)
+    if intake_profile is None or "plugins/kanban-intake" not in intake_profile.distribution_owned:
+        raise ValueError("Install pilots/p0/profiles/orchestrator in the Work Home before applying Work settings.")
     paths["default"] = home / "config.yaml"
     configs = {role: require_readable_config_before_write(path) for role, path in paths.items()}
     for config in configs.values():

@@ -99,9 +99,10 @@ def check_manifests(source):
     roles = sorted(path for path in (source / "profiles").iterdir() if path.is_dir())
     if not roles:
         raise ValueError("No profile distributions found in profiles/.")
+    roles.extend(sorted(path for path in source.glob("pilots/*/profiles/*") if path.is_dir()))
     for role in roles:
         manifest_path = role / "distribution.yaml"
-        label = f"profiles/{role.name}/distribution.yaml"
+        label = manifest_path.relative_to(source).as_posix()
         if role.is_symlink() or not manifest_path.is_file() or manifest_path.is_symlink():
             raise ValueError(f"{label}: expected a manifest file in the role directory.")
         try:

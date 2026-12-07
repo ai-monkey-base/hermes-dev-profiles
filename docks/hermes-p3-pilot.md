@@ -1,8 +1,9 @@
 # P3. Пробная миграция Git-поставки
 
 Используйте выделенные Hermes Home и Git checkout поставки. Установите
-профили штатным `hermes profile install` из `$P3_SOURCE/profiles/<роль>`.
-При переключении этот же каталог остаётся зарегистрированным `Source`.
+профили штатным `hermes profile install` из `$P3_SOURCE/profiles/<роль>`,
+а `orchestrator` — из `$P3_SOURCE/pilots/p0/profiles/orchestrator`.
+При переключении каждый каталог остаётся зарегистрированным `Source`.
 Обе ревизии должны присутствовать в локальном Git checkout.
 
 Нужны Hermes v0.23.6 с проверенным адаптером P0/P1 и закреплённый

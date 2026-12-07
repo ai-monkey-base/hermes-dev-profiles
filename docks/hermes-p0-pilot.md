@@ -23,7 +23,8 @@ export PYTHONPATH="$P0_ENGINE"
 export TERMINAL_ENV=local
 ./scripts/install-p0-runtime "$P0_ENGINE"
 ./scripts/install-p0-runtime "$P0_ENGINE" --check
-for role in orchestrator developer reviewer tester planner; do
+"$P0_PYTHON" -m hermes_cli.main profile install "$PWD/pilots/p0/profiles/orchestrator" --yes
+for role in developer reviewer tester planner; do
   "$P0_PYTHON" -m hermes_cli.main profile install "$PWD/profiles/$role" --yes
 done
 "$P0_PYTHON" -m hermes_cli.main -p reviewer skills reset sdlc-review --restore --yes
@@ -34,12 +35,8 @@ done
 В пробной установке добавьте к сохранённым конфигам следующие параметры.
 Путь должен совпадать с `pwd -P` в корне фактического Git checkout.
 
-- В `orchestrator/config.yaml` установите `platform_toolsets.cli`, `.acp`
-  и `.desktop` в `[kanban-intake]`. Перенесите `kanban-intake` из
-  `plugins.disabled` в `plugins.enabled`, а `route-profile-tasks` из
-  `skills.disabled` в `skills.auto_load`. В
-  `plugins.entries.kanban-intake` укажите `board: default` и `workspaces`
-  со списком абсолютных путей к пилотным рабочим копиям.
+- В `orchestrator/config.yaml` заполните `plugins.entries.kanban-intake.board`
+  и `workspaces` из пилотной поставки.
 - В `reviewer/config.yaml` заполните
   `dev_profiles_p0.review_bases` как отображение пути в объект
   `{commit: "<полный доверенный SHA>", rules: ["AGENTS.md"]}`.
@@ -152,7 +149,7 @@ P0_FAKE_LLM="$P0_ENGINE/tests/fakes/fake_llm_provider.py" \
 Git-метаданные. Для первого прогона используйте обычный Git checkout.
 
 ```sh
-docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/profiles/orchestrator --yes
+docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/pilots/p0/profiles/orchestrator --yes
 docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/profiles/developer --yes
 docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/profiles/reviewer --yes
 docker compose -f compose.p0.yaml run --rm hermes profile install /opt/dev-profiles/profiles/tester --yes
