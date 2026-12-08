@@ -1,5 +1,5 @@
 name: analyst
-version: "0.3.1"
+version: "0.3.2"
 description: Уточняет требования и передаёт проверяемые критерии приёмки
 hermes_requires: ">=0.23.6"
 distribution_owned:
@@ -7,4 +7,5 @@ distribution_owned:
   - config.yaml
   - workflow_team.json
   - skills/acceptance-criteria
+  - skills/grilling
   - skills/resolve-repo-context

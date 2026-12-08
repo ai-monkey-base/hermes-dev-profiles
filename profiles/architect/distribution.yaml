@@ -1,5 +1,5 @@
 name: architect
-version: "0.3.2"
+version: "0.3.3"
 description: Определяет границы изменения, совместимость и способ восстановления
 hermes_requires: ">=0.23.6"
 distribution_owned:
@@ -7,5 +7,7 @@ distribution_owned:
   - config.yaml
   - mcp/codebase-memory.json
   - skills/design-impact
+  - skills/codebase-design
+  - skills/domain-modeling
   - workflow_team.json
   - skills/resolve-repo-context

@@ -1,5 +1,5 @@
 name: developer
-version: "0.7.0"
+version: "0.7.1"
 description: Реализует согласованное изменение и передаёт рабочие правки на ревью
 hermes_requires: ">=0.23.6"
 distribution_owned:
@@ -9,3 +9,4 @@ distribution_owned:
   - skills/diagnose-bug
   - skills/resolve-repo-context
   - skills/run-verification
+  - skills/tdd

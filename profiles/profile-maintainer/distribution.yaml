@@ -1,5 +1,5 @@
 name: profile-maintainer
-version: "0.1.6"
+version: "0.1.7"
 description: Сопровождает профили, навыки и workflow в нескольких репозиториях Hermes
 hermes_requires: ">=0.23.6"
 distribution_owned:
@@ -9,4 +9,5 @@ distribution_owned:
   - skills/maintain-profile-packages
   - skills/validate-profile-workflows
   - skills/evaluate-profile-skills
+  - skills/writing-for-agents
   - workflows/library/profile-maintenance-audit.json
