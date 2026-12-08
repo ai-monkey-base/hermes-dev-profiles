@@ -1,5 +1,5 @@
 name: orchestrator
-version: "0.5.3"
+version: "0.5.4"
 description: Принимает поручения разработки и сообщает статус задач Kanban
 hermes_requires: ">=0.23.6"
 distribution_owned:
