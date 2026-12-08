@@ -1,4 +1,73 @@
 platform_toolsets:
-  cli: [terminal, file, skills]
+  cli:
+    - terminal
+    - file
+    - skills
+    - mcp-sequential-thinking
+    - mcp-context7
+    - mcp-playwright
+    - mcp-jetbrains
+    - mcp-postgres_prodcat
+    - mcp-postgres_prodprofile_u
+    - mcp-postgres_designer
 skills:
   write_approval: true
+mcp_servers:
+  sequential-thinking:
+    command: npx
+    args: [-y, "@modelcontextprotocol/server-sequential-thinking"]
+    connect_timeout: 60
+  context7:
+    command: npx
+    args: [-y, "@upstash/context7-mcp@latest"]
+    connect_timeout: 60
+  playwright:
+    command: npx
+    args: [-y, "@playwright/mcp", --browser, chrome]
+    connect_timeout: 60
+  jetbrains:
+    enabled: false
+    command: "${userHome}/Applications/IntelliJ IDEA.app/Contents/jbr/Contents/Home/bin/java"
+    args:
+      - -classpath
+      - "${userHome}/Applications/IntelliJ IDEA.app/Contents/plugins/mcpserver/lib/mcpserver-frontend.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/util-8.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/intellij.libraries.kotlinx.coroutines.core.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/intellij.libraries.ktor.client.cio.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/intellij.libraries.ktor.client.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/intellij.libraries.ktor.network.tls.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/intellij.libraries.ktor.io.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/intellij.libraries.ktor.utils.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/intellij.libraries.kotlinx.io.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/intellij.libraries.kotlinx.serialization.core.jar:\
+        ${userHome}/Applications/IntelliJ IDEA.app/Contents/lib/intellij.libraries.kotlinx.serialization.json.jar"
+      - com.intellij.mcpserver.stdio.McpStdioRunnerKt
+    env:
+      IJ_MCP_SERVER_PORT: "64342"
+  postgres_prodcat:
+    enabled: false
+    command: sh
+    args:
+      - -c
+      - >-
+        exec docker run --rm -i --env-file "$HERMES_HOME/env/.env_prodcat"
+        us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:0.24.0 --prebuilt postgres --stdio
+    connect_timeout: 60
+  postgres_prodprofile_u:
+    enabled: false
+    command: sh
+    args:
+      - -c
+      - >-
+        exec docker run --rm -i --env-file "$HERMES_HOME/env/.env_prodprofile_u"
+        us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:0.24.0 --prebuilt postgres --stdio
+    connect_timeout: 60
+  postgres_designer:
+    enabled: false
+    command: sh
+    args:
+      - -c
+      - >-
+        exec docker run --rm -i --env-file "$HERMES_HOME/env/.env_designer"
+        us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:0.24.0 --prebuilt postgres --stdio
+    connect_timeout: 60

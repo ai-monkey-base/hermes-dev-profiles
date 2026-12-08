@@ -168,6 +168,31 @@ python3 "$DESLOP" run --version
 Запуск не обращается к сети. Проверка консультативная, если правила
 приложения не требуют иного; CI профиля не меняется.
 
+### MCP профиля `developer`
+
+Свежая установка `developer` включает Sequential Thinking, Context7 и
+Playwright. Для Playwright нужен Chrome в среде Hermes. Настройки JetBrains и
+трёх PostgreSQL-серверов также поставляются и включаются в локальном профиле
+после подготовки окружения.
+
+Для `jetbrains` включите MCP Server в IntelliJ IDEA. Поставка использует
+`~/Applications/IntelliJ IDEA.app` и порт `64342`. Для PostgreSQL запустите
+Docker и поместите `.env_prodcat`, `.env_prodprofile_u` и `.env_designer`
+в подкаталог `env` установленного профиля `developer`. Корень профиля
+показывает `dirname "$(hermes -p developer config path)"`. Используйте права
+`0700` для `env` и `0600` для файлов. Hermes передаёт Docker путь к env-файлу.
+
+Включите нужные серверы и проверьте соединение. Например, для `postgres_prodcat`:
+
+```sh
+hermes -p developer config set mcp_servers.postgres_prodcat.enabled true
+hermes -p developer mcp test postgres_prodcat
+```
+
+После обычного обновления Hermes сохраняет локальный `config.yaml`. В ранее
+установленном профиле сохраняйте действующие настройки MCP и переносите из
+поставки нужные записи `mcp_servers` и соответствующие `platform_toolsets.cli`.
+
 ## Разработка в Codex CLI
 
 Запустите `codex` из корня репозитория. При первом открытии подтвердите доверие
