@@ -86,7 +86,8 @@ def p3(*args, expected_error=None):
 
 def main():
     previous, candidate = snapshots()
-    roles = sorted(path.parent.name for path in (SOURCE / "profiles").glob("*/distribution.yaml"))
+    roles = sorted({path.parent.name for root in (SOURCE / "profiles", PILOT_PROFILES)
+                    for path in root.glob("*/distribution.yaml")})
     for role in roles:
         package = PILOT_PROFILES / role
         if not package.is_dir():

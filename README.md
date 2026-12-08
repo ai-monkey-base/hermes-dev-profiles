@@ -49,7 +49,7 @@ Git-источник или целевой профиль и требуется 
 ## Установка профилей
 
 Выполните из проверенного checkout поставки. Для сложных задач добавьте
-`analyst` и `architect`, для отчёта о выпуске — `devops`.
+`analyst` и `architect`.
 
 ```sh
 for role in planner developer reviewer tester; do
@@ -101,8 +101,6 @@ hermes -p reviewer chat
    запуском. Если правки изменились после одобрения, сначала запросите
    повторное ревью. Для строгого контроля объявленных входов есть [P0](docks/hermes-p0-pilot.md).
 4. При дефекте создайте связанную карточку `planner` с воспроизведением.
-   Для отчёта о выпуске назначьте `devops` с навыком `release-readiness` и
-   приложите результаты ревью, теста и URL PR, если он есть.
 
 [Цикл ролей](docks/hermes-dev-profiles-implementation-spec.md#4-workflow-на-одной-доске-hermes-kanban) ·
 [Штатные переходы Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/kanban)

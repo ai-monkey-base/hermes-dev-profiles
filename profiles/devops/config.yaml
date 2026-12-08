@@ -1,9 +1,0 @@
-platform_toolsets:
-  cli: [terminal, skills]
-skills:
-  project_discovery: false
-  write_approval: true
-  auto_load: [release-readiness]
-tools:
-  tool_search:
-    enabled: "off"

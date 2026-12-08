@@ -135,8 +135,8 @@ hermes -p default skills list --enabled-only
 - В `orchestrator` используйте `kanban` для CLI, ACP и Desktop. Для старой
   поставки отключите `kanban-intake`, удалите `route-profile-tasks` из
   `skills.auto_load` и унесите его каталог и каталог плагина в резервную копию.
-- В `planner` оставьте штатные `kanban` и `skills`, в `devops` — `terminal`
-  и `skills`. Уберите `p1-delivery` из локальных инструментов и включённых
+- В `planner` оставьте штатные `kanban` и `skills`.
+  Уберите `p1-delivery` из локальных инструментов и включённых
   плагинов. Workflows подключайте отдельно для именованных графов.
 - В `reviewer` обычная инструкция `review-candidate` описывает штатное
   ревью. Сравнение правил через `refs/worktree/hermes/review-base` относится
