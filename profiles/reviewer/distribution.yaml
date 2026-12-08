@@ -1,6 +1,6 @@
 name: reviewer
-version: "0.6.0"
-description: Независимо проверяет рабочие правки штатным ревью Hermes Kanban
+version: "0.6.1"
+description: Независимо проверяет исходники и изменения, возвращает отчёт или вердикт ревью
 hermes_requires: ">=0.23.6"
 distribution_owned:
   - SOUL.md
