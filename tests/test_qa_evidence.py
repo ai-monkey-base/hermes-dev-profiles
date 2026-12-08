@@ -94,6 +94,18 @@ class LocalQAEvidence(unittest.TestCase):
         self.assertNotEqual(self.command(REVIEWER, "capture", "link", self.name).returncode, 0)
         self.assertNotEqual(self.command(REVIEWER, "capture", "../outside").returncode, 0)
 
+    def test_change_in_resolved_link_target_invalidates_approval(self):
+        (self.root / "other.sh").write_bytes(self.path.read_bytes())
+        alias = self.root / "alias"
+        alias.symlink_to(self.name)
+        (self.root / "link").symlink_to(alias.name)
+        proof = self.capture("link", self.name, "other.sh")
+        alias.unlink()
+        alias.symlink_to("other.sh")
+        result = self.command(TESTER, "verify", proof=proof)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Reviewed file changed: link", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

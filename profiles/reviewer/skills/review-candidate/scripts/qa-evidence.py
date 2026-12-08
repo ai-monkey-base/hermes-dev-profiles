@@ -51,10 +51,12 @@ def observe_file(root, name, scope, algorithm, deadline):
 
     blob = hashlib.new(algorithm)
     content = hashlib.sha256()
+    link_target = None
     if stat.S_ISLNK(before.st_mode):
         target = path.resolve(strict=True)
         if not target.is_file() or not target.is_relative_to(root) or target.relative_to(root).as_posix() not in scope:
             raise ValueError(f"Include the regular in-checkout target of symbolic link {name} in the reviewed files.")
+        link_target = target.relative_to(root).as_posix()
         data = os.fsencode(os.readlink(path))
         blob.update(f"blob {len(data)}\0".encode())
         blob.update(data)
@@ -76,7 +78,10 @@ def observe_file(root, name, scope, algorithm, deadline):
         raise ValueError(f"Use a reviewed file, not a directory or special file: {name}.")
     if identity(path.lstat()) != identity(before):
         raise ValueError(f"Reviewed file changed during observation: {name}.")
-    return [mode, content.hexdigest()], [mode, blob.hexdigest()]
+    entry = [mode, content.hexdigest()]
+    if link_target is not None:
+        entry.append(link_target)
+    return entry, [mode, blob.hexdigest()]
 
 
 def head_entries(root, head, names):
