@@ -24,7 +24,9 @@ hermes profile info "$role"
 
 ## Обновление профиля
 
-Сначала внесите и проверьте изменения в Git по [общей процедуре сопровождения](profiles/profile-maintainer/skills/maintain-profile-packages/SKILL.md). Сверьте `Source` в рабочем Hermes и доставьте туда проверенную ревизию.
+Сначала внесите изменения в Git и проверьте выбранный SHA
+через [`scripts/check-profile-sources`](README.md#проверка-исходников-поставки).
+Сверьте `Source` в рабочем Hermes и доставьте туда проверенную ревизию.
 
 ```sh
 hermes profile info analyst
@@ -38,7 +40,11 @@ hermes profile info analyst &&
 hermes -p analyst skills list --enabled-only
 ```
 
-Обычное обновление сохраняет локальный `config.yaml`. Новые ключи применяйте адресно. `--force-config` заменяет файл целиком. Изменения навыков и `SOUL.md` проверяйте в новом чате. [Команда обновления](https://hermes-agent.nousresearch.com/docs/reference/profile-commands#hermes-profile-update)
+В повторном `profile info` сверьте `Source` и версию с ожидаемыми.
+Сравните управляемые файлы с проверенным SHA. Обычное обновление
+сохраняет локальный `config.yaml`. Новые ключи применяйте адресно.
+`--force-config` заменяет файл целиком. Изменения навыков и `SOUL.md`
+проверяйте в новом чате. [Команда обновления](https://hermes-agent.nousresearch.com/docs/reference/profile-commands#hermes-profile-update)
 
 ## Поручение для `profile-maintainer`
 
@@ -50,7 +56,7 @@ hermes -p analyst skills list --enabled-only
 
 ## MCP, плагины и Workflows
 
-**MCP.** В v0.23.5 сервер подключается через `mcp_servers` в установленном `config.yaml`. Файл `mcp.json` доставляется как артефакт поставки. Укажите путь внутри контейнера или используйте `mcp add example --url <URL>` для HTTP.
+**MCP.** Сервер подключается через `mcp_servers` в установленном `config.yaml`. Файл `mcp.json` доставляется как артефакт поставки. Укажите путь внутри контейнера или используйте `mcp add example --url <URL>` для HTTP.
 
 ```sh
 hermes -p analyst mcp add example --command python3 --args /absolute/path/server.py
@@ -71,7 +77,10 @@ hermes -p analyst plugins doctor "$PLUGIN_NAME" --ci
 
 Для обновления того же источника укажите новый SHA и флаги `--force --enable`. Для MCP и плагинов проверьте доступность инструмента в новом чате целевого профиля. [MCP](https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp) · [Плагины](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins)
 
-**Workflows.** Графы и `workflow_team.json` доставляются через `profile update`. При первом включении `hermes-workflows` добавьте его в `plugins.enabled` целевого профиля и выполните `docker compose restart hermes` на Mac. [Установщик Compose](../hermes-template/config/workflows/install.sh)
+**Workflows.** Для аудита в `profile-maintainer` граф доставляется через
+`profile update`. При первом включении `hermes-workflows` добавьте его в
+`plugins.enabled` этого профиля и выполните `docker compose restart hermes`
+на Mac. [Установщик Compose](../hermes-template/config/workflows/install.sh)
 
 **Проверено.** В пробном `HERMES_HOME` агент установил профиль, добавил навык и обновил поставку с сохранением модели. Также проверены добавление и обновление локального MCP и плагина по SHA, валидация графа и установка общих навыков в `default`. Запись через инструмент агента вне разрешённого корня потребовала подтверждения.
 
