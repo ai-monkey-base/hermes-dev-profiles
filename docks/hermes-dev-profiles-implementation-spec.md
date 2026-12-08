@@ -93,6 +93,10 @@ Kanban автоматически добавляет инструменты ак
 
 Для Kanban вопросы владельцу остаются на той же карточке, а варианты интерфейса сравниваются в рамках архитектурного поручения. Штатный `sdlc-review` проводит обычное ревью, `plan-delivery` ведёт постановку задач. Эти навыки не требуют стороннего трекера или отдельного плагина.
 
+### Java-навыки Awesome Copilot
+
+Поставка `developer` включает `java-springboot` для изменений в существующем приложении Spring Boot и `java-junit` для тестов JUnit с принятыми в проекте библиотеками. Оба навыка можно выбрать в карточке или вызвать в чате роли. Справочники дополняют правила рабочей копии, согласованный контракт и проверку из `run-verification`. [Исходники `java-springboot`](https://github.com/github/awesome-copilot/tree/ddc1b0bf3722e2e08edf8178bf9a53b7b72f3268/skills/java-springboot) · [Исходники `java-junit`](https://github.com/github/awesome-copilot/tree/ddc1b0bf3722e2e08edf8178bf9a53b7b72f3268/skills/java-junit) · [Лицензия MIT](https://github.com/github/awesome-copilot/blob/ddc1b0bf3722e2e08edf8178bf9a53b7b72f3268/LICENSE).
+
 ## 4. Workflow на одной доске Hermes Kanban
 
 Оператор использует выбранное окружение Hermes с рабочей моделью и штатным диспетчером. Если доска и Gateway ещё не запущены, используются `hermes kanban init` и `hermes gateway run`. Для понятной задачи `orchestrator` назначает `developer`, при необходимости планирования — `planner`. У карточки есть рабочий каталог, цель и критерии приёмки. [Kanban][kanban] · [CLI Kanban][kanban-cli]

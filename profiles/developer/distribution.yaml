@@ -1,5 +1,5 @@
 name: developer
-version: "0.7.1"
+version: "0.7.2"
 description: Реализует согласованное изменение и передаёт рабочие правки на ревью
 hermes_requires: ">=0.23.6"
 distribution_owned:
@@ -7,6 +7,8 @@ distribution_owned:
   - config.yaml
   - mcp/codebase-memory.json
   - skills/diagnose-bug
+  - skills/java-junit
+  - skills/java-springboot
   - skills/resolve-repo-context
   - skills/run-verification
   - skills/tdd
