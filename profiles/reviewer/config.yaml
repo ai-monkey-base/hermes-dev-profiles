@@ -2,5 +2,5 @@ platform_toolsets:
   cli: [terminal, file, skills]
 skills:
   write_approval: true
-  project_discovery: false
+  project_discovery: true
   auto_load: [review-candidate]
