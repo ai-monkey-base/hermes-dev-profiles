@@ -1,6 +1,6 @@
 name: orchestrator
-version: "0.5.7"
-description: Принимает поручения разработки и сообщает статус задач Kanban
+version: "0.5.8"
+description: Принимает поручения разработки и дизайна и сообщает статус задач Kanban
 hermes_requires: ">=0.23.6"
 distribution_owned:
   - SOUL.md
