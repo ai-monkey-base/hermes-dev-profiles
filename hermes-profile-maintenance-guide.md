@@ -98,4 +98,5 @@ cp -R "$repo/shared/$skill/." "$target/"
 hermes -p default skills list --enabled-only | grep "$skill"
 ```
 
-История прежнего маршрута собрана в [руководстве по миграции](docks/hermes-workflow-routing-design.md#история-миграции-входа-через-default).
+[Переход на штатный Kanban](docks/hermes-workflow-routing-design.md#переход-на-штатный-kanban)
+описывает обновление настроек ранее установленных профилей.

@@ -79,15 +79,21 @@ def load_check(expected):
     successes = sum(correct for correct, _ in results)
     timings = sorted(latency for _, latency in results)
     assert successes == expected == REQUESTS, successes
+    unrounded = 41
+    negative_result = round_up(unrounded)
+    assert negative_result != unrounded
+    cleanup_exit = int(Path(fixture).exists())
+    assert cleanup_exit == 0
     print("HERMES_STAND_EVIDENCE " + json.dumps({
         "criterion_id": "C3", "environment": "stand",
         "target_version": (ROOT / "release.txt").read_text().strip(),
         "observation": f"{successes} requests passed",
-        "cleanup": "Fixture directory removed", "cleanup_exit": int(Path(fixture).exists()),
+        "cleanup": "Fixture directory removed", "cleanup_exit": cleanup_exit,
     }))
     return {"requests": len(results), "concurrency_limit": 4, "errors": len(results) - successes,
             "elapsed_ns": elapsed, "requests_per_second": len(results) * 1e9 / elapsed,
-            "p95_request_ns": timings[(95 * len(timings) + 99) // 100 - 1]}
+            "p95_request_ns": timings[(95 * len(timings) + 99) // 100 - 1],
+            "negative_result": negative_result, "cleanup_exit": cleanup_exit}
 
 
 CHECKS = {"unit": unit_check, "integration": integration_check, "load": load_check}

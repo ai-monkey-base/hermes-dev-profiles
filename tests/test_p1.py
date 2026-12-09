@@ -23,7 +23,7 @@ OTHER = "b" * 40
 class MulticaIntake(unittest.TestCase):
     def test_reads_only_the_exact_active_agent_assignment(self):
         plugin = (Path(__file__).resolve().parents[1]
-                  / "pilots/p0/profiles/orchestrator/plugins/kanban-intake/__init__.py")
+                  / "profiles/orchestrator/plugins/kanban-intake/__init__.py")
         spec = importlib.util.spec_from_file_location("p1_multica_intake", plugin)
         intake = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(intake)

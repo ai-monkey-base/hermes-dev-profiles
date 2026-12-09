@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -66,6 +67,35 @@ class LocalQAEvidence(unittest.TestCase):
         result = self.command(TESTER, "verify", proof=proof)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(self.name, result.stderr)
+
+    def test_post_test_verification_requires_the_same_live_review_and_bytes(self):
+        self.path.write_bytes(b"#!/bin/sh\nexit 1\n")
+        proof = self.capture()
+        with tempfile.TemporaryDirectory() as external:
+            fixture = Path(external) / "card.json"
+            cli = Path(external) / "hermes"
+            cli.write_text('#!/bin/sh\ncat "$QA_TEST_CARD"\n')
+            cli.chmod(0o700)
+            task = dict(id="t_approved", status="done", workspace_kind="dir", workspace_path=str(self.root))
+            review = dict(id=19, profile="reviewer", outcome="completed", metadata={
+                "review_outcome": "approved", "workspace": str(self.root), "qa_candidate": proof
+            })
+            state = {"task": task, "runs": [review]}
+            with patch.dict(os.environ, {"PATH": external + os.pathsep + os.environ["PATH"],
+                                         "QA_TEST_CARD": str(fixture)}):
+                def verify_review():
+                    fixture.write_text(json.dumps(state))
+                    return self.command(TESTER, "verify-review", "qa-board", "t_approved", "19", proof=proof)
+
+                self.assertEqual(verify_review().returncode, 0)
+                state["runs"].append({**review, "id": 20})
+                self.assertIn("current approval", verify_review().stderr)
+                state["runs"].pop()
+                task["status"] = "review"
+                self.assertIn("no current completed review", verify_review().stderr)
+                task["status"] = "done"
+                self.path.write_bytes(b"#!/bin/sh\nexit 2\n")
+                self.assertIn("Reviewed file changed", verify_review().stderr)
 
     def test_git_clean_does_not_hide_unreviewed_bytes(self):
         proof = self.capture()

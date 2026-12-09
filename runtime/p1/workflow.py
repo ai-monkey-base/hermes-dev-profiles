@@ -93,10 +93,24 @@ def read_grant(home, root, paths):
     return grant
 
 
+def check_planning_profiles(home, design):
+    from hermes_cli.config import read_user_config_raw
+    from tools.toolsets import enabled_mcp_server_names
+
+    roles = ("planner", "analyst", "architect") if design else ("planner", "analyst")
+    for role in roles:
+        config = read_user_config_raw(home.parent / role / "config.yaml")
+        if (config.get("platform_toolsets", {}).get("cli") != ["todo"]
+                or enabled_mcp_server_names(config)):
+            raise ValueError(f"{role}: formal planning requires platform_toolsets.cli: [todo] "
+                             "and no enabled MCP servers.")
+
+
 def validate_entry(home, mode, root, inputs):
     if mode == "observe_ci":
         ci.target(policy_for(home), inputs["target"], inputs["number"])
     elif mode in {"plan_only", "plan_delivery"}:
+        check_planning_profiles(home, inputs.get("design"))
         paths = inputs.get("paths", [])
         grant = read_grant(home, root, paths)
         resource = context.read_resource(root, paths, grant)
@@ -158,6 +172,7 @@ def prepare(task, operation, home, conn, kb):
                                                  inputs["sha"], proof)
         context_map = {}
     else:
+        check_planning_profiles(home, inputs.get("design"))
         root = operation["checkout"]
         grant = read_grant(home, root, inputs.get("paths", []))
         data = context.read_resource(root, inputs.get("paths", []), grant)

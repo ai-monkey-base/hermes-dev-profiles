@@ -21,8 +21,12 @@ REPO = Path(__file__).resolve().parents[1]
 ENGINE = Path(os.environ["PYTHONPATH"]).resolve()
 CASES = {"unit": "42", "integration": "1", "load": "192"}
 IDS = dict(zip(CASES, ("C1", "C2", "C3"), strict=True))
+MEASUREMENT = {"command": "python3 -B qa.py load", "signal": "requests and errors in the output",
+               "threshold": "192 requests and 0 errors", "negative_control": "41 is rejected as the rounded result",
+               "cleanup": "Fixture directory removed"}
 CRITERIA = [{"id": name, "expected": f"The {path} check passes with the approved value.",
-             "negative": "Wrong value", "control": "Baseline", "source": "AGENTS.md"}
+             "negative": "Wrong value", "control": "Baseline", "source": "AGENTS.md",
+             **({"measurement": MEASUREMENT} if path == "load" else {})}
             for path, name in IDS.items()]
 PARTS = [{"id": path, "title": f"Edit {path}.txt", "scope": f"Edit only {path}.txt.",
           "write_paths": [f"{path}.txt"],
@@ -96,11 +100,18 @@ def main():
     stand = {"environment": "stand", "target_version": "fixture-release-42",
              "observation": "192 requests passed", "cleanup": "Fixture directory removed"}
 
-    def done_qa(ids, cmd):
+    def done_qa(ids, cmd, observation=None):
+        evidence = [{"criterion_id": item, "command": cmd, "cwd": str(APP), "exit": 0} for item in ids]
+        if observation is not None:
+            metrics = json.loads(json.loads(observation)["output"].splitlines()[-1])["load"]
+            load = next(row for row in evidence if row["criterion_id"] == IDS["load"])
+            load["measurement"] = {
+                "observed": f"{metrics['requests']} requests and {metrics['errors']} errors",
+                "negative_observed": f"Rounded result is {metrics['negative_result']}, not 41",
+                "cleanup_observed": f"Cleanup exit {metrics['cleanup_exit']}",
+            }
         return FAKE.ToolCall("kanban_complete", {"summary": "Executed checks", "metadata": {
-            "test_outcome": "passed", "evidence": [
-                {"criterion_id": item, "command": cmd, "cwd": str(APP), "exit": 0} for item in ids
-            ],
+            "test_outcome": "passed", "evidence": evidence,
         }})
 
     def respond(record):
@@ -174,13 +185,16 @@ def main():
             if not replies:
                 return FAKE.ToolCall("kanban_show", {})
             case = json.loads(replies[0])["task"]["title"].removeprefix("Part QA: ")
+            if case == "load":
+                assert "192 requests and 0 errors" in texts and "Fixture directory removed" in texts
             if len(replies) == 1:
                 return FAKE.ToolCall("terminal", {"command": commands[case]})
             if len(replies) == 2:
                 assert json.loads(replies[-1])["exit_code"] == 0, replies[-1]
-                return done_qa([IDS[case]], commands[case])
+                return done_qa([IDS[case]], commands[case], replies[-1] if case == "load" else None)
         elif op == "combined_qa":
             cmd = commands["all"]
+            assert "192 requests and 0 errors" in texts and commands["all"] in texts
             if not replies:
                 return FAKE.ToolCall("terminal", {"command": unrelated})
             if len(replies) == 1:
@@ -189,6 +203,8 @@ def main():
                 return FAKE.ToolCall("terminal", {"command": cmd})
             if "must cover every planned criterion" in replies[-1]:
                 return done_qa(list(IDS.values()), cmd)
+            if "passed QA needs the measured signal" in replies[-1]:
+                return done_qa(list(IDS.values()), cmd, replies[2])
             if len(replies) == 3:
                 return done_qa([IDS["unit"]], cmd)
         return FAKE.Text("Recorded.")
@@ -201,15 +217,16 @@ def main():
                 "board": "default", "workspaces": [str(APP)],
             }},
         }})
-        support.configure("planner", server, {**local_credentials, "plugins": {
+        support.configure("planner", server, {**local_credentials, "platform_toolsets": {"cli": ["todo"]}, "plugins": {
             "enabled": ["p1-delivery", "hermes-workflows"], "entries": {
                 "hermes-workflows": {"settings": {"hermes_bin": str(wrapper)}},
             },
         }, "dev_profiles_p1": {"read_resources": {str(APP): {
             "read_paths": [f"{case}.txt" for case in CASES], "rules_commit": base, "rule_paths": ["AGENTS.md"],
         }}}})
-        for role in ("analyst", "architect", "developer"):
-            support.configure(role, server, local_credentials)
+        support.configure("developer", server, local_credentials)
+        for role in ("analyst", "architect"):
+            support.configure(role, server, {**local_credentials, "platform_toolsets": {"cli": ["todo"]}})
         support.configure("reviewer", server, {**local_credentials, "dev_profiles_p0": {"review_bases": {
             str(APP): {"commit": base, "rules": ["AGENTS.md"]},
         }}})
@@ -351,6 +368,8 @@ def main():
             assert kb.block_task(other, collision, reason="End overlap fixture",
                                  expected_run_id=resumed.current_run_id)
         assert set(item["criterion_id"] for item in final["combined"]["evidence"]) == set(IDS.values())
+        measured = next(item for item in final["combined"]["evidence"] if item["criterion_id"] == IDS["load"])
+        assert measured["measurement"]["observed"] == MEASUREMENT["threshold"]
         assert set(json.loads((RECEIPTS / "combined-result.json").read_text())) == CASES.keys()
         responses = [message["content"] for record in server.main_requests()[start:]
                      for message in record["messages"] if message["role"] == "tool"]

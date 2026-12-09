@@ -19,7 +19,7 @@
 
 Контрольная задача Multica `WORK-23` перешла в `in_review` на ревизии 6 за один Multica Run `01a24f86-ccba-7358-932f-b360307f187e`. Карточка Hermes `t_1a33db00` завершена, Workflows `20261207-080334-plan-change` завершён. Заметка `01a24f88-93f8-74d0-994d-521a400c4c97` в исходной задаче побайтово совпала с ожидаемой доставкой полного отчёта и доказательств. Повторный readback сохранил результат. [Протоколы приёмки](</Users/alfa/.local/share/hermes-dev-profiles/acceptance/work-release-2026-12-07.dlpaPX>)
 
-Обычная поставка идёт прямо в рабочий Hermes после проверки исходников. Репетиция в отдельном Hermes Home проводится по отдельной задаче. `codebase-memory-mcp` остаётся опциональным и подключается явно для конкретного checkout. [Процедура обновления](../profiles/profile-maintainer/skills/maintain-profile-packages/SKILL.md) · [Протокол рабочего входа](hermes-multica-live-acceptance.md#рабочий-вход-work) · [Пилот MCP](hermes-p2-pilot.md)
+Обычная поставка идёт прямо в рабочий Hermes после проверки исходников. Репетиция в отдельном Hermes Home проводится по отдельной задаче. `codebase-memory-mcp` остаётся опциональным и подключается явно для конкретного checkout. [Процедура обновления](../profiles/profile-maintainer/skills/maintain-profile-packages/SKILL.md) · [Протокол рабочего входа](hermes-multica-live-acceptance.md#рабочий-вход-work) · [Пилот MCP](hermes-code-index.md)
 
 ## 2. Проверить ручной переход в Webapp
 
@@ -27,7 +27,7 @@
 - [x] Обычный перенос `t_ae5ded35` в Done оставил карточку без события одобрения. QA `t_28cf627a` отклонён с причиной `The card has no candidate-bound review approval.`
 - [x] После одобрения `t_3f6a294f` оператор назначил QA `t_d5496067`. Файл изменился перед запуском QA. Рабочий процесс отклонил допуск с причиной `Candidate changed in the approved checkout.`
 
-Сквозной прогон выполнен в Chromium на Hermes v0.23.6 с синтетическим Git checkout. Обе причины прочитаны из событий Kanban, в отказанных попытках QA зафиксировано ноль вызовов провайдера. [Протокол приёмки](</Users/alfa/.local/share/hermes-dev-profiles/acceptance/p0-webapp-2026-12-07.jdR73D/acceptance.json>) · [Подготовка Webapp и повтор прогона](hermes-p0-pilot.md#ручное-ревью-в-webapp)
+Сквозной прогон выполнен в Chromium на Hermes v0.23.6 с синтетическим Git checkout. Обе причины прочитаны из событий Kanban, в отказанных попытках QA зафиксировано ноль вызовов провайдера. [Протокол приёмки](</Users/alfa/.local/share/hermes-dev-profiles/acceptance/p0-webapp-2026-12-07.jdR73D/acceptance.json>) · [Подготовка Webapp и повтор прогона](hermes-candidate-verification.md#ручное-ревью-в-webapp)
 
 [Требования к допуску QA](2026-12-04-hermes-dev-profiles-alfa-research.md#допуск-кандидата-к-qa) · [Матрица приёмки](2026-12-04-hermes-dev-profiles-alfa-research.md#6-порядок-реализации-и-измеримая-приёмка)
 
@@ -45,14 +45,14 @@
 
 Проверка выполнена на Hermes v0.23.6 и Workflows v1.4.13 с синтетическим репозиторием и loopback-провайдером. Сборка `t_6cafec13` привязана к кандидату `75886edba13871aed27e0c750c183cf7b4e99a3f077360855973134ab56d27a0`. [Протокол приёмки](</Users/alfa/.local/share/hermes-dev-profiles/acceptance/p1-three-checks-2026-12-07.ab3x3y/acceptance.json>)
 
-[Контракт параллельной работы](2026-12-04-hermes-dev-profiles-alfa-research.md#параллельная-работа-нескольких-агентов-над-одной-задачей) · [Проверка общей сборки](hermes-p1-pilot.md#общий-кандидат)
+[Контракт параллельной работы](2026-12-04-hermes-dev-profiles-alfa-research.md#параллельная-работа-нескольких-агентов-над-одной-задачей) · [Проверка общей сборки](hermes-delivery-workflows.md#общий-кандидат)
 
 ## 4. Закрыть сценарий второго возврата с ревью
 
 - [x] На карточке `t_4ab74afa` первое замечание по паре `total-in-rub` и `rounding-amount` вернуло карточку разработчику в запуске `2`. В запуске `4` ревьюер снова прочитал значение 41 на новом кандидате и описал отклонение другими словами. Hermes записал вопрос владельцу и перевёл карточку в `blocked` с `block_kind=needs_input`. Повторный запуск диспетчера сохранил ожидание решения.
 - [x] На карточке `t_20d8196b` по тому же критерию сначала вернулось замечание `rounding-amount`, затем новое `currency-unit`. Обе попытки `6` и `8` вернули карточку разработчику. После исправления ревьюер одобрил кандидат в запуске `10`.
 
-Сценарии проверены штатными managed workers Hermes v0.23.6 с профилем `reviewer` 0.5.1 и локальным провайдером на синтетических checkout. Записи возвратов, вопроса владельцу и итогового одобрения повторно сверены в истории Kanban. [Протокол приёмки](</Users/alfa/.local/share/hermes-dev-profiles/acceptance/p0-review-repeat-2026-12-07.JCKfm0/acceptance.json>) · [Процедура возврата](hermes-p0-pilot.md#повтор-замечания-с-ревью)
+Сценарии проверены штатными managed workers Hermes v0.23.6 с профилем `reviewer` 0.5.1 и локальным провайдером на синтетических checkout. Записи возвратов, вопроса владельцу и итогового одобрения повторно сверены в истории Kanban. [Протокол приёмки](</Users/alfa/.local/share/hermes-dev-profiles/acceptance/p0-review-repeat-2026-12-07.JCKfm0/acceptance.json>) · [Процедура возврата](hermes-candidate-verification.md#повтор-замечания-с-ревью)
 
 [Сценарии приёмки возвратов](2026-12-04-hermes-dev-profiles-alfa-research.md#6-порядок-реализации-и-измеримая-приёмка) · [Контракт рабочего цикла](hermes-dev-profiles-implementation-spec.md#карточки-доработка-и-ci)
 

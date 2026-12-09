@@ -1,8 +1,0 @@
-platform_toolsets:
-  cli: [terminal, file, skills]
-skills:
-  write_approval: true
-  project_discovery: false
-  auto_load: [review-candidate]
-dev_profiles_p0:
-  review_bases: {}

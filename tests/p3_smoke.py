@@ -18,11 +18,11 @@ from hermes_yaml import YAML
 ROOT, HOME, APP, FAKE = support.ROOT, support.HOME, support.PREPARED, support.FAKE
 REPO = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "source"
-PILOT_PROFILES = SOURCE / "pilots/p0/profiles"
+PROFILE_SOURCES = SOURCE / "profiles"
 ENGINE = Path(os.environ["PYTHONPATH"]).resolve()
 CRITERIA = [{"id": "C1", "expected": "Return one result.", "negative": "Duplicates are rejected.",
              "control": "A distinct key is accepted.", "source": "approved.txt"}]
-LEGACY = "workflows/library/dev-role-handoff.json"
+LEGACY = "workflows/library/retired-fixture.json"
 
 
 def commit(path, message):
@@ -34,20 +34,21 @@ def commit(path, message):
 
 def snapshots():
     YAML_SAFE = YAML(typ="safe")
-    shutil.copytree(REPO / "profiles", SOURCE / "profiles", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copytree(REPO / "pilots/p0/profiles", PILOT_PROFILES,
-                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO / "profiles", PROFILE_SOURCES, ignore=shutil.ignore_patterns("__pycache__"))
     support.command("git", "init", "-q", cwd=SOURCE)
-    planner = PILOT_PROFILES / "planner"
+    planner = PROFILE_SOURCES / "planner"
     manifest_path = planner / "distribution.yaml"
     current = YAML_SAFE.load(manifest_path.read_text())
-    owned = [path for path in current["distribution_owned"] if path != LEGACY]
+    owned = current["distribution_owned"]
     old = {**current, "version": "0.6.0", "distribution_owned": [*owned, LEGACY]}
     graph_path = planner / "workflows/library/plan-change.json"
     graph = json.loads(graph_path.read_text())
     original_goal = graph["graph"]["nodes"][0]["goal"]
-    intake = PILOT_PROFILES / "orchestrator/plugins/kanban-intake/__init__.py"
-    intake_manifest = PILOT_PROFILES / "orchestrator/distribution.yaml"
+    legacy_graph = planner / LEGACY
+    legacy_graph.write_text(json.dumps({"graph": {"name": "retired-fixture", "result": "result",
+        "nodes": [{"id": "result", "type": "echo", "output": "old result"}]}}))
+    intake = PROFILE_SOURCES / "orchestrator/plugins/kanban-intake/__init__.py"
+    intake_manifest = PROFILE_SOURCES / "orchestrator/distribution.yaml"
     current_intake, current_intake_manifest = intake.read_text(), intake_manifest.read_text()
     start = current_intake.index("        if conn.execute(\n            \"SELECT 1 FROM sqlite_master WHERE type='trigger'")
     end = current_intake.index("        roles =", start)
@@ -63,6 +64,7 @@ def snapshots():
 
     write(old, "P3_PRIOR_GRAPH")
     old_revision = commit(SOURCE, "Rehearsal baseline")
+    legacy_graph.unlink()
     intake.write_text(current_intake)
     intake_manifest.write_text(current_intake_manifest)
     write({**current, "version": "0.6.1", "distribution_owned": owned}, "P3_NEXT_GRAPH")
@@ -86,13 +88,9 @@ def p3(*args, expected_error=None):
 
 def main():
     previous, candidate = snapshots()
-    roles = sorted({path.parent.name for root in (SOURCE / "profiles", PILOT_PROFILES)
-                    for path in root.glob("*/distribution.yaml")})
+    roles = sorted(path.parent.name for path in PROFILE_SOURCES.glob("*/distribution.yaml"))
     for role in roles:
-        package = PILOT_PROFILES / role
-        if not package.is_dir():
-            package = SOURCE / "profiles" / role
-        support.cli("profile", "install", str(package), "--yes")
+        support.cli("profile", "install", str(PROFILE_SOURCES / role), "--yes")
     actual_plugin = Path(os.environ["P3_WORKFLOWS_SOURCE"])
     for role in ("planner", "devops", "profile-maintainer"):
         plugin = HOME / "profiles" / role / "plugins/hermes-workflows"
@@ -145,11 +143,14 @@ def main():
                 settings = {"plugins": {"enabled": ["kanban-intake"], "entries": {
                     "kanban-intake": {"board": "default", "workspaces": [str(APP)]}}}}
             elif role == "planner":
-                settings = {"plugins": {"enabled": ["p1-delivery", "hermes-workflows"], "entries": {
+                settings = {"platform_toolsets": {"cli": ["todo"]},
+                    "plugins": {"enabled": ["p1-delivery", "hermes-workflows"], "entries": {
                     "hermes-workflows": {"settings": {"hermes_bin": str(wrapper)}}}},
                     "dev_profiles_p1": {"read_resources": {str(APP): {
                         "read_paths": ["approved.txt"], "rules_commit": rules, "rule_paths": ["AGENTS.md"],
                     }}}}
+            elif role in {"analyst", "architect"}:
+                settings = {"platform_toolsets": {"cli": ["todo"]}}
             elif role == "reviewer":
                 settings = {"dev_profiles_p0": {"review_bases": {
                     str(APP): {"commit": rules, "rules": ["AGENTS.md"]},

@@ -40,6 +40,14 @@ def configure(role, server, extras):
     config_path = path / "config.yaml"
     yaml = YAML(typ="safe")
     config = yaml.load(config_path.read_text()) if config_path.is_file() else {}
+    config.setdefault("auth", {})["adopt_external_logins"] = False
+    config["mcp_servers"] = {}
+    if role == "developer":
+        config["platform_toolsets"]["cli"] = ["terminal", "file", "skills"]
+    if "kanban-intake" in extras.get("plugins", {}).get("enabled", []):
+        config["platform_toolsets"] = {surface: ["kanban-intake"]
+                                       for surface in ("cli", "acp", "desktop")}
+        config.setdefault("skills", {})["auto_load"] = ["route-profile-tasks"]
     config.update({
         "model": {"provider": "custom", "base_url": server.base_url,
                   "default": FAKE.MODEL_ID, "context_length": 128000},

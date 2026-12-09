@@ -99,7 +99,6 @@ def check_manifests(source):
     roles = sorted(path for path in (source / "profiles").iterdir() if path.is_dir())
     if not roles:
         raise ValueError("No profile distributions found in profiles/.")
-    roles.extend(sorted(path for path in source.glob("pilots/*/profiles/*") if path.is_dir()))
     for role in roles:
         manifest_path = role / "distribution.yaml"
         label = manifest_path.relative_to(source).as_posix()

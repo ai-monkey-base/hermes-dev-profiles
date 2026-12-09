@@ -214,8 +214,9 @@ def main():
     try:
         with FAKE.FakeLLMServer(respond) as server:
             support.configure(None, server, {"kanban": {"dispatch_in_gateway": False}})
-            for role in ("developer", "architect", "analyst"):
-                support.configure(role, server, {})
+            support.configure("developer", server, {})
+            for role in ("architect", "analyst"):
+                support.configure(role, server, {"platform_toolsets": {"cli": ["todo"]}})
             support.configure("tester", server, {"dev_profiles_p0": {
                 "test_commands": {str(APP): [unrelated, verify]}
             }})
@@ -229,7 +230,8 @@ def main():
             owner_plugin = {"enabled": ["p1-delivery", "hermes-workflows"], "entries": {
                 "hermes-workflows": {"settings": {"hermes_bin": str(ROOT / "hermes")}}
             }}
-            support.configure("planner", server, {"plugins": owner_plugin, "dev_profiles_p1": {
+            support.configure("planner", server, {"platform_toolsets": {"cli": ["todo"]},
+                "plugins": owner_plugin, "dev_profiles_p1": {
                 "read_resources": {str(APP): {"read_paths": ["approved.txt", "missing.txt"],
                                               "rules_commit": base, "rule_paths": ["AGENTS.md"]}}
             }})

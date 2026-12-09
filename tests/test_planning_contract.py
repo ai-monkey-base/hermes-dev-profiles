@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from runtime.p1 import planning, workflow
 
@@ -111,6 +112,57 @@ class PlanningContract(unittest.TestCase):
         signed["nodes"]["result"]["output"]["criteria"].pop()
         with self.assertRaisesRegex(ValueError, "final plan must preserve"):
             self.result(signed)
+
+    def test_measurement_remains_bound_from_analysis_to_qa(self):
+        measurement = {"command": "./approved-check", "signal": "Elapsed time from the test log",
+                       "threshold": "At most 100 ms", "negative_control": "Slow fixture exceeds the limit",
+                       "cleanup": "No temporary files remain"}
+        original = {**criterion("C1"), "measurement": measurement}
+        edited = {**original, "measurement": {**measurement, "threshold": "At most 80 ms"}}
+        status = self.status([edited])
+        status["nodes"]["analysis"]["output"]["criteria"] = [original]
+        status["nodes"]["draft"]["output"]["criteria"] = [original]
+        status["nodes"]["result"]["output"]["checks"] = [
+            {"criterion_id": "C1", "command": "./approved-check", "environment": "local"}
+        ]
+        with self.assertRaisesRegex(ValueError, "final plan must preserve"):
+            self.result(status, test_commands=["./approved-check"])
+        status["nodes"]["owner"] = {"status": "done", "output": {"answer": json.dumps(
+            {"criteria_amendments": {"C1": {"measurement": edited["measurement"]}}}
+        )}}
+        result = self.result(status, test_commands=["./approved-check"])
+        self.assertEqual(result["check_bindings"]["C1"]["measurement"], edited["measurement"])
+        part = dict(id="part-1", scope="Check", criteria=["C1"], write_paths=["value"])
+        result["decision"] = "Keep the approved timing."
+        _, receipt = workflow.part_payload("t_plan", status["run_id"], result, part, None)
+        self.assertEqual(receipt["checks"]["C1"]["measurement"], edited["measurement"])
+        evidence = {"criterion_id": "C1", "command": "./approved-check"}
+        with self.assertRaisesRegex(ValueError, "measured signal"):
+            planning.verify_check_evidence(receipt["checks"], [evidence], "passed", [], str)
+        observed = {**evidence, "measurement": {"observed": "76 ms",
+                    "negative_observed": "120 ms in the slow fixture", "cleanup_observed": "Empty directory"}}
+        planning.verify_check_evidence(receipt["checks"], [observed], "passed", [], str)
+
+    def test_measurement_must_match_the_authorized_command(self):
+        measurement = {"command": "./measurement", "signal": "Result", "threshold": "At most 100 ms",
+                       "negative_control": "Slow fixture", "cleanup": "Fixture removed"}
+        criterion_data = {**criterion("C1"), "measurement": measurement}
+        result = {"criteria": [criterion_data], "checks": [
+            {"criterion_id": "C1", "command": "./unrelated", "environment": "local"}
+        ]}
+        with self.assertRaisesRegex(ValueError, "measurement.command"):
+            planning.check_bindings(result, {"test_commands": ["./unrelated"]}, True)
+        map_binding = {"checkout": "/approved", "map_id": "named", "scenario": "sample", "environment": "local"}
+        with patch.object(planning.context, "resolve", return_value=(None, {"commands": [["./measurement"]]}, {})):
+            bindings = planning.check_bindings({"criteria": [criterion_data]}, {"execution_map": map_binding}, True)
+            self.assertEqual(bindings["C1"]["measurement"], measurement)
+            self.assertEqual(bindings["C1"]["scenario"], "sample")
+            with self.assertRaisesRegex(ValueError, "assigned map"):
+                altered = {**criterion_data, "measurement": {**measurement, "command": "./unrelated"}}
+                planning.check_bindings({"criteria": [altered]}, {"execution_map": map_binding}, True)
+        measurement.pop("cleanup")
+        with self.assertRaisesRegex(ValueError, "measurement requires"):
+            planning.criteria_index([criterion_data])
 
     def test_stand_check_requires_observation_version_and_cleanup(self):
         result = {"criteria": [criterion("C1")], "checks": [

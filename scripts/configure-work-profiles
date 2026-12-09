@@ -68,16 +68,16 @@ def configure(home, settings):
     for path in paths.values():
         if not path.is_file():
             raise ValueError(f"Install the profile before applying Work settings: {path}")
-    pilot = Path(__file__).resolve().parents[1] / "pilots/p0/profiles"
-    for package in sorted(pilot.iterdir()):
-        expected = read_manifest(package)
+    source = Path(__file__).resolve().parents[1] / "profiles"
+    for role, path in paths.items():
+        expected = read_manifest(source / role)
         if expected is None:
-            continue
-        installed = read_manifest(paths[expected.name].parent)
+            raise ValueError(f"Missing distribution in profiles/{role}.")
+        installed = read_manifest(path.parent)
         if installed is None or installed.version != expected.version or (
             set(installed.distribution_owned) != set(expected.distribution_owned)
         ):
-            raise ValueError(f"Install pilots/p0/profiles/{expected.name} in the Work Home.")
+            raise ValueError(f"Install profiles/{role} in the Work Home.")
     paths["default"] = home / "config.yaml"
     configs = {role: require_readable_config_before_write(path) for role, path in paths.items()}
     for config in configs.values():
@@ -105,6 +105,14 @@ def configure(home, settings):
     intake["workspaces"] = list(resources)
     if multica is not None:
         intake["multica"] = multica
+    for role in ("planner", "analyst", "architect"):
+        configs[role].setdefault("platform_toolsets", {})["cli"] = ["todo"]
+    for role in ("planner", "devops"):
+        owner = configs[role]
+        plugins = owner.setdefault("plugins", {})
+        plugins["enabled"] = sorted(set(plugins.get("enabled", [])) | {"p1-delivery", "hermes-workflows"})
+        plugins["disabled"] = [name for name in plugins.get("disabled", [])
+                               if name not in {"p1-delivery", "hermes-workflows"}]
     configs["planner"].setdefault("dev_profiles_p1", {})["read_resources"] = resources
     configs["reviewer"].setdefault("dev_profiles_p0", {})["review_bases"] = bases
     configs["tester"].setdefault("dev_profiles_p0", {})["test_commands"] = tests

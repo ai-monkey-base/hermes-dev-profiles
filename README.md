@@ -1,9 +1,10 @@
 # Профили Hermes для разработки
 
-В `profiles/` находятся восемь дистрибутивов для Hermes Agent v0.23.6
-и новее. Точка входа — `orchestrator`. Профили выполняют работу на
-штатной доске Kanban. Поле `distribution_owned` перечисляет файлы,
-которые Hermes устанавливает из каталога роли.
+В `profiles/` находятся восемь базовых дистрибутивов для Hermes Agent
+v0.23.6 и новее и отдельная поставка `devops` для наблюдения CI.
+Точка входа — `orchestrator`. Профили выполняют работу на штатной доске
+Kanban. Поле `distribution_owned` перечисляет файлы, которые Hermes
+устанавливает из каталога роли.
 
 ## Постановка задачи из чата
 
@@ -116,8 +117,6 @@ hermes -p reviewer skills list --enabled-only
 одноимённую запись из `agent.disabled_toolsets`. Сохраните
 `skills.write_approval: true` и настроенные навыки обязательных карточек.
 
-<a id="пилот-kanban"></a>
-
 ## Базовый цикл Kanban
 
 Базовый цикл выполняется на одной штатной доске. Составную задачу ведёт
@@ -139,7 +138,8 @@ hermes -p reviewer skills list --enabled-only
    теста берётся рабочая копия одобренной карточки разработки. Ревью хранит доказательство
    `qa_candidate` по проверенным файлам, а тестировщик сверяет его перед
    запуском. Если правки изменились после одобрения, сначала запросите
-   повторное ревью. Для строгого контроля объявленных входов есть [P0](docks/hermes-p0-pilot.md).
+   повторное ревью. Для строгого контроля объявленных входов используйте
+   [проверку точного снимка](docks/hermes-candidate-verification.md).
 4. При дефекте создайте связанную карточку `planner` с воспроизведением.
    Пропущенный обязательный тест остаётся в заблокированной карточке QA с
    отметкой `not_run`, в том числе после успешной сборки.
@@ -158,14 +158,14 @@ uv run --no-project --python 3.14 --with 'ruamel.yaml==0.18.16' \
   python -B scripts/check-profile-sources "$revision"
 ```
 
-Команда принимает SHA, ветку или тег. Она проверяет манифесты базовых и
-пилотных поставок, их `distribution_owned` и требования к Hermes v0.23.6.
+Команда принимает SHA, ветку или тег. Она проверяет манифесты из
+`profiles/`, их `distribution_owned` и требования к Hermes v0.23.6.
 Затем сверяет копии общих навыков командой выбранной ревизии и запускает
 модульные тесты в том же Git-снимке. Правьте общие навыки в `shared/` и
 обновляйте копии через `python -B scripts/sync-route-workflows.py --write`.
-Идентичность копий `qa-evidence.py` проверяет [тест QA](tests/test_qa_evidence.py). Исполнение ролей и
-переходы по карточкам проверяйте отдельно по
-[матрице проверок](docks/hermes-dev-profiles-implementation-spec.md#8-проверки-базового-kanban-и-пилотов).
+Идентичность копий `qa-evidence.py` проверяет [тест QA](tests/test_qa_evidence.py).
+Исполнение ролей и переходы по карточкам проверяйте отдельно по
+[матрице проверок](docks/hermes-dev-profiles-implementation-spec.md#8-проверки-поставки-и-рабочих-сценариев).
 
 ## Сопровождение дистрибутивов в Hermes
 
@@ -206,18 +206,25 @@ hermes --cli -p developer chat --in "$(pwd -P)"
 
 <a id="подключаемые-возможности"></a>
 
-## Дополнительные режимы
+## Workflows и подключаемые возможности
 
-- [P0](docks/hermes-p0-pilot.md) — проверка точного снимка между разработкой,
-  ревью и QA. Запускается в отдельном Hermes с поставками из `pilots/p0/profiles/`.
-- [P1](docks/hermes-p1-pilot.md) — формальные планы, CI и параллельная работа в
-  одной копии для сценариев, где это требуется. Включается в отдельном Home.
-- [P2](docks/hermes-p2-pilot.md) — подключение индекса кода к `developer` или `architect`.
-- [P3](docks/hermes-p3-pilot.md) — переключение активного Work с задачами и
-  сохранёнными запусками; штатное обновление отдельной роли описано выше.
+У каждой роли один источник поставки в `profiles/<роль>/`. Графы
+хранятся в `workflows/library/` у профиля-владельца.
 
-[История Workflows](docks/hermes-workflow-routing-design.md) описывает прежний
-вход через `default`, граф `dev-role-handoff` и переход на штатный Kanban.
+- `planner` — формальный план по согласованному checkout.
+  [plan-change.json](profiles/planner/workflows/library/plan-change.json)
+- `devops` — оценка статуса CI по зафиксированной ревизии. Профиль
+  устанавливается для поручений на наблюдение CI.
+  [observe-delivery.json](profiles/devops/workflows/library/observe-delivery.json)
+- `profile-maintainer` — аудит поставок, навыков и графов.
+  [profile-maintenance-audit.json](profiles/profile-maintainer/workflows/library/profile-maintenance-audit.json)
+
+Для подключения используйте инструкции по [проверке точного снимка
+кандидата](docks/hermes-candidate-verification.md), [планированию,
+наблюдению CI и сборке общего кандидата](docks/hermes-delivery-workflows.md)
+или [индексу кода](docks/hermes-code-index.md). Для смены Git-ревизии
+Work с сохранёнными карточками и запусками используйте
+[процедуру миграции](docks/hermes-source-migration.md).
 
 ### Архитектурный линтер `developer`
 

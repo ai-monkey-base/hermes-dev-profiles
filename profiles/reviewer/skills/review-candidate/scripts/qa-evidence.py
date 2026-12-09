@@ -142,6 +142,30 @@ def verify(checkout, expected):
     return current
 
 
+def verify_review(checkout, expected, board, task_id, review_run_id):
+    try:
+        output = subprocess.check_output(
+            ["hermes", "kanban", "--board", board, "show", task_id, "--json"],
+            stderr=subprocess.DEVNULL, timeout=15,
+        )
+        state = json.loads(output)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise ValueError(f"Cannot read the current review of {task_id}.") from error
+    task = state["task"]
+    runs = state["runs"]
+    if task["id"] != task_id or task["status"] != "done" or not runs:
+        raise ValueError(f"{task_id} has no current completed review.")
+    latest = runs[-1]
+    metadata = latest.get("metadata") or {}
+    if (latest["id"] != review_run_id or latest["profile"] != "reviewer"
+            or latest["outcome"] != "completed" or metadata.get("review_outcome") != "approved"):
+        raise ValueError(f"The current approval of {task_id} changed. Run QA for the current review.")
+    if (task["workspace_kind"] != "dir" or task["workspace_path"] != checkout
+            or metadata.get("workspace") != checkout or metadata.get("qa_candidate") != expected):
+        raise ValueError(f"The approved candidate of {task_id} differs from the pre-test evidence.")
+    return verify(checkout, expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -150,15 +174,22 @@ def main():
     record.add_argument("files", nargs="+")
     check = modes.add_parser("verify", help="Check the checkout against evidence supplied on stdin.")
     check.add_argument("checkout")
+    review = modes.add_parser("verify-review", help="Check the current Kanban approval and the local checkout.")
+    review.add_argument("checkout")
+    review.add_argument("board")
+    review.add_argument("task_id")
+    review.add_argument("review_run_id", type=int)
     args = parser.parse_args()
     try:
         if args.mode == "capture":
             proof = capture(args.checkout, args.files)
-        else:
+        elif args.mode == "verify":
             proof = verify(args.checkout, json.load(sys.stdin))
+        else:
+            proof = verify_review(args.checkout, json.load(sys.stdin), args.board, args.task_id, args.review_run_id)
         print(json.dumps(proof, sort_keys=True))
         return 0
-    except (ValueError, OSError, RuntimeError) as error:
+    except (ValueError, OSError, RuntimeError, KeyError, TypeError) as error:
         print(error, file=sys.stderr)
         return 1
 

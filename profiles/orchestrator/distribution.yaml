@@ -1,8 +1,10 @@
 name: orchestrator
-version: "0.5.13"
+version: "0.5.14"
 description: Принимает поручения разработки и дизайна и сообщает статус задач Kanban
 hermes_requires: ">=0.23.6"
 distribution_owned:
   - SOUL.md
   - config.yaml
   - skills/route-kanban-task
+  - plugins/kanban-intake
+  - skills/route-profile-tasks

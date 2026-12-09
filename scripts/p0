@@ -22,15 +22,15 @@ def doctor(engine, root):
     from hermes_cli.config import read_user_config_raw
 
     require_runtime()
-    pilot = Path(__file__).resolve().parents[1] / "pilots/p0/profiles"
+    source = Path(__file__).resolve().parents[1] / "profiles"
     roles = ("orchestrator", "developer", "reviewer", "tester")
     profiles = {}
     for role in roles:
         home = root / "profiles" / role
         installed = read_user_config_raw(home / "distribution.yaml")
-        source = read_user_config_raw(pilot / role / "distribution.yaml")
-        if not installed or installed.get("version") != source.get("version"):
-            raise ValueError(f"{role}: expected installed distribution {source.get('version')}.")
+        expected = read_user_config_raw(source / role / "distribution.yaml")
+        if not installed or installed.get("version") != expected.get("version"):
+            raise ValueError(f"{role}: expected installed distribution {expected.get('version')}.")
         config = read_user_config_raw(home / "config.yaml")
         profiles[role] = config
         print(json.dumps({"profile": role, "version": installed["version"],
@@ -43,8 +43,8 @@ def doctor(engine, root):
         raise ValueError("orchestrator needs only the kanban-intake toolset on each configured surface.")
     if "kanban-intake" not in orchestrator.get("plugins", {}).get("enabled", []):
         raise ValueError("Enable the distributed kanban-intake plugin.")
-    if profiles["reviewer"].get("hooks", {}).get("pre_llm_call") or             profiles["reviewer"].get("hooks", {}).get("pre_tool_call"):
-        raise ValueError("Remove the previous reviewer shell guards before the P0 pilot.")
+    if profiles["reviewer"].get("hooks", {}).keys() & {"pre_llm_call", "pre_tool_call"}:
+        raise ValueError("Remove the previous reviewer shell guards before enabling managed review.")
     intake = orchestrator["plugins"]["entries"]["kanban-intake"]
     if not kb.board_exists(intake["board"]):
         raise ValueError("Initialize the configured board.")

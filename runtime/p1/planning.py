@@ -4,6 +4,7 @@ from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
 import re
+import shlex
 import unicodedata
 
 from . import context
@@ -14,6 +15,8 @@ SCOPED_VERSION = 3
 PLANNED_VERSIONS = {VERSION, SCOPED_VERSION}
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}")
 CRITERION_FIELDS = ("expected", "negative", "control", "source")
+MEASUREMENT_FIELDS = ("command", "signal", "threshold", "negative_control", "cleanup")
+MEASUREMENT_EVIDENCE = ("observed", "negative_observed", "cleanup_observed")
 STAND_FIELDS = ("environment", "target_version", "observation", "cleanup")
 
 
@@ -42,6 +45,13 @@ def observed_stand_evidence(output):
     return observed
 
 
+def check_measurement(value, key):
+    if not isinstance(value, dict) or set(value) != set(MEASUREMENT_FIELDS) or any(
+        not isinstance(value[field], str) or not value[field].strip() for field in MEASUREMENT_FIELDS
+    ):
+        raise ValueError(f"{key}: measurement requires command, signal, threshold, negative_control and cleanup.")
+
+
 def criteria_index(criteria):
     if not isinstance(criteria, list) or not criteria:
         raise ValueError("The ready plan lacks sourced, checkable criteria.")
@@ -55,6 +65,9 @@ def criteria_index(criteria):
         if any(not isinstance(row.get(key), str) or not row[key].strip() for key in CRITERION_FIELDS):
             raise ValueError(f"{name}: expected, negative, control and source are required.")
         indexed[name] = {key: row[key] for key in CRITERION_FIELDS}
+        if "measurement" in row:
+            check_measurement(row["measurement"], name)
+            indexed[name]["measurement"] = row["measurement"]
     return indexed
 
 
@@ -69,9 +82,12 @@ def owner_amendments(answer, approved):
     if not isinstance(edits, dict) or set(edits) - set(approved):
         raise ValueError("Owner amendments must refer to the original criterion IDs.")
     for name, changes in edits.items():
-        if (not isinstance(changes, dict) or not changes or set(changes) - set(CRITERION_FIELDS)
-                or any(not isinstance(value, str) or not value.strip() for value in changes.values())):
+        if (not isinstance(changes, dict) or not changes or set(changes) - {*CRITERION_FIELDS, "measurement"}
+                or any(not isinstance(value, str) or not value.strip()
+                       for field, value in changes.items() if field != "measurement")):
             raise ValueError(f"{name}: the owner amendment must supply the exact updated criterion fields.")
+        if "measurement" in changes:
+            check_measurement(changes["measurement"], name)
     return edits
 
 
@@ -100,7 +116,8 @@ def approved_criteria(nodes, criteria, status):
 
 
 def check_bindings(result, inputs, require_checks):
-    criteria = {row["id"] for row in result["criteria"]}
+    criteria = criteria_index(result["criteria"])
+    measurements = {key: row["measurement"] for key, row in criteria.items() if "measurement" in row}
     checks = result.get("checks", [])
     if not isinstance(checks, list):
         raise ValueError("List the verification checks by criterion ID.")
@@ -108,8 +125,17 @@ def check_bindings(result, inputs, require_checks):
     if execution is not None:
         if checks:
             raise ValueError("The admitted execution map supplies the checks for this plan.")
-        return {key: {"map_id": execution["map_id"], "scenario": execution["scenario"],
-                      "environment": execution["environment"]} for key in sorted(criteria)}
+        binding = {field: execution[field] for field in ("map_id", "scenario", "environment")}
+        bindings = {key: dict(binding) for key in sorted(criteria)}
+        if measurements:
+            _, entry, _ = context.resolve(execution["checkout"], execution["map_id"],
+                                          execution["scenario"], execution["environment"])
+            commands = {shlex.join(argv) for argv in entry["commands"]}
+            for key, measurement in measurements.items():
+                if measurement["command"] not in commands:
+                    raise ValueError(f"{key}: measurement.command must match a command in the assigned map.")
+                bindings[key]["measurement"] = measurement
+        return bindings
     bindings = {}
     for check in checks:
         if not isinstance(check, dict):
@@ -130,12 +156,17 @@ def check_bindings(result, inputs, require_checks):
         if any(not isinstance(check.get(field), str) or not check[field].strip() for field in fields):
             raise ValueError(f"{key}: a stand check needs the target version, observation and cleanup.")
         bindings[key] = {field: check[field] for field in fields}
+        if key in measurements:
+            measurement = measurements[key]
+            if command != measurement["command"]:
+                raise ValueError(f"{key}: use the approved measurement.command as the check command.")
+            bindings[key]["measurement"] = measurement
         if "combined_command" in check:
             alternate = check["combined_command"]
             if not isinstance(alternate, str) or alternate not in inputs.get("test_commands", []):
                 raise ValueError(f"{key}: use an operator-approved combined verification command.")
             bindings[key]["combined_command"] = alternate
-    if require_checks and set(bindings) != criteria:
+    if require_checks and bindings.keys() != criteria.keys():
         raise ValueError("Bind every delivery criterion to an execution map or an approved command.")
     return bindings
 
@@ -166,6 +197,13 @@ def verify_check_evidence(planned, checks, outcome, receipts, command_digest, as
             command = binding.get("combined_command", command)
         if binding is None or (command is not None and row["command"] != command):
             raise ValueError(f"{key}: the QA evidence differs from the planned verification check.")
+        if outcome == "passed" and "measurement" in binding:
+            observed = row.get("measurement")
+            if not isinstance(observed, dict) or any(
+                not isinstance(observed.get(field), str) or not observed[field].strip()
+                for field in MEASUREMENT_EVIDENCE
+            ):
+                raise ValueError(f"{key}: passed QA needs the measured signal, negative control and observed cleanup.")
         if outcome == "passed" and command is not None and binding["environment"] == "stand":
             latest = next((receipt for receipt in reversed(receipts)
                            if receipt["command_id"] == command_digest(row["command"])), {})

@@ -132,7 +132,7 @@ def main():
     HOME.mkdir()
     repo = Path(__file__).resolve().parents[1]
     for role in ("developer", "reviewer"):
-        cli("profile", "install", str(repo / "pilots/p0/profiles" / role), "--yes")
+        cli("profile", "install", str(repo / "profiles" / role), "--yes")
     repeated, repeat_rules = fixture("same-finding")
     different, different_rules = fixture("new-finding")
     settings = {"auth": {"adopt_external_logins": False}}

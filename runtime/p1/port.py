@@ -180,6 +180,8 @@ def operator_action(board, card, action, revision=None, answer=None):
             block_id = matching_block(conn, kb, card, stopped_reason(rid, "interrupted"))
             if task.status == "blocked" and block_id is None:
                 raise ValueError("The card has a different block. Resolve it before resuming the workflow.")
+            if role == "planner":
+                workflow.check_planning_profiles(home, json.loads(operation["inputs"]).get("design"))
             result = bridge.invoke(home, "resume", {"run_id": rid, "timeout": 1})
             unblocked = bool(block_id is not None and result.get("status") in {"pending", "running", "done"}
                              and kb.unblock_task(conn, card, expected_block_id=block_id))
@@ -206,7 +208,9 @@ def apply_answer(conn, kb, task, home, rid, status, revision, answer):
         if block_id is None or (status.get("gate") or {}).get("id") != "owner":
             raise ValueError("The bound run is not waiting at the expected owner gate.")
         operation = workflow.route(conn, task.id)
-        if operation is not None and json.loads(operation["inputs"]).get("plan_contract") in planning.PLANNED_VERSIONS:
+        inputs = json.loads(operation["inputs"]) if operation is not None else {}
+        workflow.check_planning_profiles(home, inputs.get("design"))
+        if inputs.get("plan_contract") in planning.PLANNED_VERSIONS:
             planning.owner_amendments(answer, planning.preserved_draft(status["nodes"]))
         try:
             bridge.invoke(home, "release", {"run_id": rid, "gate_id": "owner",

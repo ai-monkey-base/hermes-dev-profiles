@@ -45,7 +45,7 @@
 [maintenance]: ../.hermes/skills/profile-maintenance/SKILL.md
 [developer]: ../profiles/developer/SOUL.md
 [developer-config]: ../profiles/developer/config.yaml
-[graph]: ../pilots/p0/profiles/planner/workflows/library/dev-role-handoff.json
+[graph]: https://github.com/ai-monkey-base/hermes-dev-profiles/blob/a3824a2/pilots/p0/profiles/planner/workflows/library/dev-role-handoff.json
 [workflow-research]: 2026-12-01-hermes-workflows-profile-configuration-research.md#проверки
 [hermes-release]: https://github.com/NousResearch/hermes-agent/releases/tag/v0.23.5
 [profiles]: https://github.com/NousResearch/hermes-agent/blob/v0.23.5/website/docs/user-guide/profiles.md#profiles-vs-workspaces-vs-sandboxing

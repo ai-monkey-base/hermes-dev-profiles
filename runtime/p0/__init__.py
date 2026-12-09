@@ -223,7 +223,7 @@ def manual_metadata(conn, kb, task, handoff_run, candidate_id, operator):
 def _launch(frame, policy, context):
     from hermes_cli import kanban_db as kb
     from tools.toolsets import TOOLSETS
-    from .p1 import combined, parallel, workflow
+    from .p1 import combined, parallel, planning, workflow
 
     role = context["profile"]
     root = context["workspace"]
@@ -291,6 +291,12 @@ def _launch(frame, policy, context):
         elif role == "tester":
             data = qa_admission(conn, kb, task)
             toolsets = ["terminal", "kanban"]
+            checks, _ = planning.verification_scope(conn, kb, data["parent_id"])
+            measured = {key: check for key, check in (checks or {}).items() if "measurement" in check}
+            if measured:
+                instructions = "Утверждённые параметры замера по ID критерия:\n" + json.dumps(
+                    measured, ensure_ascii=False
+                )
     return data, instructions, toolsets, (role == "reviewer" or (role == "developer" and assembly is not None)
                                          or (role in P1_OWNERS and operation is not None))
 
