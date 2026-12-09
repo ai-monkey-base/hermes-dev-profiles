@@ -1,7 +1,6 @@
 platform_toolsets:
-  cli: [terminal, file]
-agent:
-  disabled_toolsets: [skills]
+  cli: [terminal, file, skills]
 skills:
+  project_discovery: true
   auto_load: [verify-candidate, run-verification]
   write_approval: true

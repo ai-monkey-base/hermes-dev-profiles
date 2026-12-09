@@ -1,7 +1,7 @@
 platform_toolsets:
   cli: [kanban, skills]
 skills:
-  project_discovery: false
+  project_discovery: true
   write_approval: true
   auto_load: [plan-delivery]
 tools:

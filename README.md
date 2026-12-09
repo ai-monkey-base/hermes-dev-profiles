@@ -87,10 +87,19 @@ hermes -p reviewer skills list --enabled-only
 с [процедурой миграции](docks/hermes-workflow-routing-design.md#переход-на-штатный-kanban).
 [Руководство Hermes по обновлению](https://hermes-agent.nousresearch.com/docs/reference/profile-commands)
 
-Для ранее установленного `tester` добавьте `skills` в
-`agent.disabled_toolsets`, а `verify-candidate` и `run-verification` в
-`skills.auto_load`. Уберите `skills` из `platform_toolsets.cli`,
-сохранив остальные записи.
+## Проектные навыки
+
+В штатных профилях Hermes ищет навыки в `.hermes/skills` и `.agents/skills`
+рабочей копии. Для загрузки проектных навыков дайте доверие нужной роли для
+конкретного checkout, например командой
+`hermes -p tester skills trust /абсолютный/путь/к/репозиторию`. Откройте свежий
+сеанс роли в этом checkout. [Проектные навыки Hermes](https://github.com/NousResearch/hermes-agent/blob/v0.23.6/website/docs/user-guide/features/skills.md#project-local-skills)
+
+При обновлении старого локального YAML включите `skills.project_discovery`,
+если он отключён. У `orchestrator` включите набор `skills` на нужных
+поверхностях, у `tester` добавьте его в `platform_toolsets.cli` и уберите
+одноимённую запись из `agent.disabled_toolsets`. Сохраните
+`skills.write_approval: true` и настроенные навыки обязательных карточек.
 
 <a id="пилот-kanban"></a>
 

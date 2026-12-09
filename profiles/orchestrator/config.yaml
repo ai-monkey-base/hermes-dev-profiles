@@ -1,9 +1,10 @@
 platform_toolsets:
-  cli: [kanban]
-  acp: [kanban]
-  desktop: [kanban]
+  cli: [kanban, skills]
+  acp: [kanban, skills]
+  desktop: [kanban, skills]
 skills:
-  project_discovery: false
+  project_discovery: true
+  write_approval: true
 tools:
   tool_search:
     enabled: "off"

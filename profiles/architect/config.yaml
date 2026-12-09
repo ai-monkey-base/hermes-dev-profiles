@@ -1,5 +1,5 @@
 platform_toolsets:
   cli: [file, skills]
 skills:
-  project_discovery: false
+  project_discovery: true
   write_approval: true
