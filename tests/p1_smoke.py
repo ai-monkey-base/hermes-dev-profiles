@@ -144,7 +144,12 @@ def main():
                         if last is None else FAKE.Text("Status read."))
             return FAKE.ToolCall("orchestrator_submit", current["request"]) if last is None else FAKE.Text("Receipt.")
         if "Выполни этап планирования" in texts:
-            assert "P1_APPROVED_RESOURCE" in texts and "P1_OUTSIDE_RESOURCE" not in texts
+            downstream = "Используй результаты предыдущих узлов и утверждённые правила" in texts
+            assert ("P1_APPROVED_RESOURCE" in texts) == (not downstream)
+            assert "P1_OUTSIDE_RESOURCE" not in texts and "P1_APPROVED_RULES" in texts
+            assert "approved.txt" in texts and '"test_commands":' in texts
+            if downstream:
+                assert '"file_paths": ["approved.txt"]' in texts
             assert not tools & {"terminal", "patch", "write_file", "execute_code"}
             if '"route": "plan_delivery"' in texts:
                 assert f'"map_id": "{MAP}"' in texts and f'"scenario": "{SCENARIO}"' in texts

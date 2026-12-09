@@ -179,7 +179,12 @@ def prepare(task, operation, home, conn, kb):
             for node in graph["nodes"]:
                 if "design" in node.get("after", []):
                     node["after"] = [dependency for dependency in node["after"] if dependency != "design"]
-        context_map = {"context": json.dumps(data, ensure_ascii=False)}
+        plan_inputs = {key: value for key, value in data.items() if key != "files"}
+        plan_inputs["file_paths"] = list(data["files"])
+        context_map = {
+            "context": json.dumps(data, ensure_ascii=False),
+            "plan_inputs": json.dumps(plan_inputs, ensure_ascii=False),
+        }
     return graph, context_map, hashlib.sha256(template).hexdigest()
 
 
