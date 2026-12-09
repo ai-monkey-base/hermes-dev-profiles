@@ -3,7 +3,6 @@ platform_toolsets:
     - terminal
     - file
     - skills
-    - mcp-sequential-thinking
     - mcp-context7
     - mcp-playwright
     - mcp-jetbrains
@@ -13,10 +12,6 @@ platform_toolsets:
 skills:
   write_approval: true
 mcp_servers:
-  sequential-thinking:
-    command: npx
-    args: [-y, "@modelcontextprotocol/server-sequential-thinking"]
-    connect_timeout: 60
   context7:
     command: npx
     args: [-y, "@upstash/context7-mcp@latest"]
