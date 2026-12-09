@@ -317,6 +317,7 @@ mcp_servers:
 или пропуск обязательной блокировки означает отклонение кандидата даже при
 меньшем времени. Полная форма и правила оценки находятся в
 [`evaluate-profile-skills`](../profiles/profile-maintainer/skills/evaluate-profile-skills/SKILL.md#форма-парного-прогона).
+[Результаты первых парных прогонов](2026-12-09-hermes-paired-skill-evaluation.md)
 
 ### Сценарии базового Kanban
 
