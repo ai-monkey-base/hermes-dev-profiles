@@ -1,7 +1,7 @@
 name: architect
 version: "0.3.4"
 description: Определяет границы изменения, совместимость и способ восстановления
-hermes_requires: ">=0.23.6"
+hermes_requires: ">=0.23.7"
 distribution_owned:
   - SOUL.md
   - config.yaml

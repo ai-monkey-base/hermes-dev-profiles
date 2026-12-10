@@ -1,3 +1,13 @@
+providers:
+  alfagen:
+    name: AlfaGen
+    api: https://alfagen.moscow.alfaintra.net/evc-api
+    key_env: ALFAGEN_API_KEY
+    transport: chat_completions
+    discover_models: true
+    models:
+      - VIP-EVC-DeepSeek-V4.1-Flash
+
 platform_toolsets:
   cli:
     - terminal
