@@ -167,6 +167,14 @@ uv run --no-project --python 3.14 --with 'ruamel.yaml==0.18.16' \
 Исполнение ролей и переходы по карточкам проверяйте отдельно по
 [матрице проверок](docks/hermes-dev-profiles-implementation-spec.md#8-проверки-поставки-и-рабочих-сценариев).
 
+### Терминал на macOS
+
+Роли с инструментом `terminal` получают общий навык
+[`macos-terminal`](shared/macos-terminal/SKILL.md). Он описывает оболочку
+инструмента (`/bin/bash` 3.2), границы времени, фоновые запуски и отличия
+BSD-утилит macOS от GNU. Правьте источник в `shared/macos-terminal/` и
+синхронизируйте копии тем же скриптом.
+
 ## Сопровождение дистрибутивов в Hermes
 
 Пошаговое [руководство по сопровождению в Docker](hermes-profile-maintenance-guide.md)

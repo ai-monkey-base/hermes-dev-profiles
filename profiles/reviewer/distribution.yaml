@@ -1,10 +1,11 @@
 name: reviewer
-version: "0.6.7"
+version: "0.6.8"
 description: Независимо проверяет исходники и изменения, возвращает отчёт или вердикт ревью
 hermes_requires: ">=0.23.7"
 distribution_owned:
   - SOUL.md
   - config.yaml
+  - skills/macos-terminal
   - skills/review-candidate
   - skills/resolve-repo-context
   - skills/run-verification
