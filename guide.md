@@ -25,5 +25,3 @@ cd /Users/alfa/IdeaProjects/AI/hermes-dev-profiles
 checkout, повторный запуск подключает плагин с сохранением настроек модели.
 
 Откройте новую сессию `profile-maintainer` для аудита профилей.
-Планирование и наблюдение CI подключаются по отдельной
-[инструкции Workflows](docks/hermes-delivery-workflows.md).

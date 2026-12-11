@@ -97,6 +97,3 @@ mkdir -p "$target"
 cp -R "$repo/shared/$skill/." "$target/"
 hermes -p default skills list --enabled-only | grep "$skill"
 ```
-
-[Переход на штатный Kanban](docks/hermes-workflow-routing-design.md#переход-на-штатный-kanban)
-описывает обновление настроек ранее установленных профилей.

@@ -9,16 +9,13 @@ providers:
       - VIP-EVC-DeepSeek-V4.1-Flash
 
 plugins:
-  enabled: [hermes-workflows, p1-delivery]
+  enabled: [hermes-workflows]
 platform_toolsets:
-  cli: [p1-delivery, skills]
+  cli: [skills]
 skills:
   project_discovery: true
   write_approval: true
   auto_load: [release-readiness]
-dev_profiles_p1:
-  targets: {}
-  release_links: {}
 tools:
   tool_search:
     enabled: "off"
