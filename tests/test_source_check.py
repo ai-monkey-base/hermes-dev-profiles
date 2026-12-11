@@ -89,7 +89,7 @@ class SourceSnapshot(unittest.TestCase):
                     self.assertEqual(CHECKER.main(), 0)
 
     def test_hermes_requirement_must_parse_and_match_pinned_version(self):
-        CHECKER.check_hermes_requirement("fixture", ">=0.23.6")
+        CHECKER.check_hermes_requirement("fixture", ">=" + ".".join(map(str, CHECKER.HERMES_VERSION)))
         with self.assertRaisesRegex(ValueError, "invalid hermes_requires"):
             CHECKER.check_hermes_requirement("fixture", "invalid-version")
         with self.assertRaisesRegex(ValueError, "excludes Hermes"):
