@@ -17,3 +17,11 @@ skills:
 tools:
   tool_search:
     enabled: "off"
+
+# AlfaGen отвечает только на запросы с явным полем stream: без него HTTP 400
+# «Failed to read HTTP message». Потоковый режим обязателен для вспомогательных
+# вызовов (проверка опасных команд, сжатие контекста), иначе smart-approvals
+# возвращает ESCALATE и Hermes запрашивает подтверждение каждой команды.
+auxiliary:
+  stream_only_base_urls:
+    - alfaintra.net

@@ -1,11 +1,12 @@
 name: developer
-version: "0.7.11"
+version: "0.7.15"
 description: Реализует согласованное изменение и передаёт рабочие правки на ревью
 hermes_requires: ">=0.23.7"
 distribution_owned:
   - SOUL.md
   - config.yaml
   - mcp/codebase-memory.json
+  - workflow_team.json
   - skills/address-review-findings
   - skills/deslop-please
   - skills/diagnose-bug

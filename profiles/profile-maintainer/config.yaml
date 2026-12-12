@@ -15,3 +15,29 @@ platform_toolsets:
   cli: [terminal, file, skills, workflows]
 skills:
   write_approval: true
+approvals:
+  # Floor-слой движка: срабатывает до yolo и mode=off, обход через другую
+  # форму команды не помогает (денормализация кавычек и префиксов учитывается).
+  # Проверено на 25 блокируемых и 35 разрешённых командах без ложных срабатываний.
+  deny:
+    - "git push *--force*"
+    - "git push *--delete*"
+    - "git push *--mirror*"
+    - "git push *--all*"
+    - "git push -f*"
+    - "git -* push*"
+    - "git push *+*"
+    - "git reset --hard*"
+    - "git clean -f*"
+    - "rm -rf /*"
+    - "gh pr merge*"
+    - "gh release delete*"
+    - "git tag -d*"
+
+# AlfaGen отвечает только на запросы с явным полем stream: без него HTTP 400
+# «Failed to read HTTP message». Потоковый режим обязателен для вспомогательных
+# вызовов (проверка опасных команд, сжатие контекста), иначе smart-approvals
+# возвращает ESCALATE и Hermes запрашивает подтверждение каждой команды.
+auxiliary:
+  stream_only_base_urls:
+    - alfaintra.net
