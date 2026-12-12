@@ -5,6 +5,7 @@ hermes_requires: ">=0.23.7"
 distribution_owned:
   - SOUL.md
   - config.yaml
+  - skills/macos-terminal
   - skills/review-candidate
   - skills/resolve-repo-context
   - skills/run-verification

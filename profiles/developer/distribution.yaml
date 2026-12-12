@@ -11,6 +11,7 @@ distribution_owned:
   - skills/diagnose-bug
   - skills/java-junit
   - skills/java-springboot
+  - skills/macos-terminal
   - skills/resolve-repo-context
   - skills/run-verification
   - skills/tdd

@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ("route-workflows", "resolve-repo-context", "run-verification")
+SKILLS = ("route-workflows", "resolve-repo-context", "run-verification", "macos-terminal")
 
 
 def main() -> int:

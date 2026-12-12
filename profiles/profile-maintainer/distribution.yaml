@@ -6,6 +6,7 @@ distribution_owned:
   - SOUL.md
   - config.yaml
   - skills/route-workflows
+  - skills/macos-terminal
   - skills/maintain-profile-packages
   - skills/validate-profile-workflows
   - skills/evaluate-profile-skills
