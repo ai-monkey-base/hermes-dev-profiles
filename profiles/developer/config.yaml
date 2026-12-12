@@ -7,6 +7,14 @@ providers:
     discover_models: true
     models:
       - VIP-EVC-DeepSeek-V4.1-Flash
+  alfagen-continue-dev:
+    name: AlfaGen Continue Dev
+    api: https://alfagen.moscow.alfaintra.net/continue-dev
+    key_env: ALFAGEN_API_KEY
+    transport: chat_completions
+    discover_models: true
+    models:
+      - VIP-DRCBS-model
 
 platform_toolsets:
   cli:
@@ -19,9 +27,63 @@ platform_toolsets:
     - mcp-postgres_prodcat
     - mcp-postgres_prodprofile_u
     - mcp-postgres_designer
+    - mcp-tarantool
+    - mcp-grafana
+    - mcp-elasticsearch
 skills:
   write_approval: true
 mcp_servers:
+#  tarantool:
+#    enabled: true
+#    command: npx
+#    args:
+#      - "-y"
+#      - "@ivotoby/openapi-mcp-server@1.16.1"
+#      - "--operation"
+#      - "get"
+#    connect_timeout: 60
+#    timeout: 120
+#    env:
+#      API_BASE_URL: "${TARANTOOL_API_URL}"
+#      OPENAPI_SPEC_PATH: "${TARANTOOL_OPENAPI_SPEC}"
+#      API_HEADERS: "Authorization:Basic ${TARANTOOL_BASIC_AUTH}"
+#      TRANSPORT_TYPE: "stdio"
+#      VERBOSE: "false"
+#    tools:
+#      prompts: false
+#      resources: false
+  elasticsearch:
+    enabled: true
+    command: uvx
+    args: ["--with", "mcp<2", "kibana-mcp@0.1.1"]
+    connect_timeout: 60
+    timeout: 120
+    env:
+      KIBANA_URL: "${KIBANA_URL}"
+      KIBANA_USERNAME: "${KIBANA_USERNAME}"
+      KIBANA_PASSWORD: "${KIBANA_PASSWORD}"
+      KIBANA_SSL_VERIFY: "true"
+    tools:
+      include:
+        - kibana_list_indices
+        - kibana_search_logs
+        - kibana_aggregate_logs
+        - kibana_list_dashboards
+        - kibana_get_dashboard
+      prompts: false
+      resources: false
+  grafana:
+    enabled: false
+    command: uvx
+    args: ["mcp-grafana==2.7.0", -t, stdio, --disable-write]
+    connect_timeout: 60
+    env:
+      GRAFANA_URL: "${GRAFANA_URL}"
+      GRAFANA_SERVICE_ACCOUNT_TOKEN: "${GRAFANA_SERVICE_ACCOUNT_TOKEN}"
+    tools:
+      include: [search_dashboards, get_dashboard_summary, list_datasources, query_prometheus]
+      prompts: false
+      resources: false
   context7:
     command: npx
     args: [-y, "@upstash/context7-mcp@latest"]

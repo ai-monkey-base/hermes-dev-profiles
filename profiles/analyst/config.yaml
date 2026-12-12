@@ -1,5 +1,28 @@
 platform_toolsets:
-  cli: [file, skills]
+  cli: [file, skills, mcp-atlassian]
+mcp_servers:
+  atlassian:
+    enabled: true
+    command: mcp-atlassian
+    connect_timeout: 60
+    timeout: 120
+    env:
+      JIRA_URL: "${JIRA_URL}"
+      JIRA_PERSONAL_TOKEN: "${JIRA_PERSONAL_TOKEN}"
+      CONFLUENCE_URL: "${CONFLUENCE_URL}"
+      CONFLUENCE_PERSONAL_TOKEN: "${CONFLUENCE_PERSONAL_TOKEN}"
+      READ_ONLY_MODE: "true"
+      MCP_LOGGING_STDOUT: "false"
+    tools:
+      include:
+        - jira_search
+        - jira_get_issue
+        - confluence_search
+        - confluence_get_page
+        - confluence_get_page_children
+        - confluence_get_comments
+      prompts: false
+      resources: false
 skills:
   project_discovery: true
   write_approval: true
@@ -13,3 +36,11 @@ providers:
     discover_models: true
     models:
       - VIP-EVC-DeepSeek-V4.1-Flash
+  alfagen-continue-dev:
+    name: AlfaGen Continue Dev
+    api: https://alfagen.moscow.alfaintra.net/continue-dev
+    key_env: ALFAGEN_API_KEY
+    transport: chat_completions
+    discover_models: true
+    models:
+      - VIP-DRCBS-model

@@ -1,5 +1,5 @@
 name: developer
-version: "0.7.10"
+version: "0.7.17"
 description: Реализует согласованное изменение и передаёт рабочие правки на ревью
 hermes_requires: ">=0.23.7"
 distribution_owned:

@@ -273,6 +273,63 @@ hermes -p developer mcp test postgres_prodcat
 установленном профиле сохраняйте действующие настройки MCP и переносите из
 поставки нужные записи `mcp_servers` и соответствующие `platform_toolsets.cli`.
 
+### Корпоративные MCP в нативных профилях Hermes
+
+В `planner` и `analyst` включён общий сервер `atlassian` для чтения Jira и
+Confluence, включая дочерние страницы и комментарии. Команда `mcp-atlassian`
+должна быть доступна в `PATH` процесса Hermes. Для Server/Data Center задайте
+в `.env` каждого профиля `JIRA_URL`, `JIRA_PERSONAL_TOKEN`, `CONFLUENCE_URL`
+и `CONFLUENCE_PERSONAL_TOKEN`.
+
+Для Jira Cloud замените `JIRA_PERSONAL_TOKEN` в `mcp_servers.atlassian.env`
+ссылками на `JIRA_USERNAME` и `JIRA_API_TOKEN`. Для Confluence Cloud
+аналогично замените `CONFLUENCE_PERSONAL_TOKEN` ссылками на
+`CONFLUENCE_USERNAME` и `CONFLUENCE_API_TOKEN`. Задайте в `.env` email
+аккаунта и API-токен для соответствующего сервиса.
+[Авторизация MCP Atlassian](https://mcp-atlassian.soomiles.com/docs/authentication)
+
+В поставках `developer` и `devops` есть отключённый сервер `grafana`.
+Установите `uvx` и задайте `GRAFANA_URL` и
+`GRAFANA_SERVICE_ACCOUNT_TOKEN` в `.env` каждого профиля. Используйте
+сервисный аккаунт с правами чтения нужных дашбордов и источников данных.
+[Grafana MCP](https://github.com/grafana/mcp-grafana/tree/v2.7.0)
+
+В `developer` и `devops` сервер `elasticsearch` запускает `kibana-mcp@0.1.1`
+через `uvx`. В `.env` каждого профиля задайте `KIBANA_URL` с базовым адресом
+Kibana, включая её путь на сервере, а также `KIBANA_USERNAME` и
+`KIBANA_PASSWORD`. Для запросов к Elasticsearch MCP использует прокси Kibana
+Console. Проверка TLS-сертификата включена.
+[Документация kibana-mcp 0.1.1](https://pypi.org/project/kibana-mcp/0.1.1/)
+
+В `developer` включён сервер `tarantool`. Он запускается через `npx` и
+публикует операции `GET` из OpenAPI-спецификации HTTP API Tarantool.
+В `.env` задайте `TARANTOOL_API_URL` с базовым адресом API,
+`TARANTOOL_OPENAPI_SPEC` с URL или абсолютным путём к спецификации
+и `TARANTOOL_BASIC_AUTH` со значением Base64 от `логин:пароль`.
+Префикс `Basic` добавляет профиль.
+[Руководство OpenAPI MCP Server](https://github.com/ivo-toby/mcp-openapi-server/wiki/User-guide)
+
+Корень установленного профиля показывает
+`dirname "$(hermes -p <роль> config path)"`. Сохраните права `0600` на
+`.env`. При переносе настроек в существующий `config.yaml` добавьте сервер
+и его набор инструментов в `platform_toolsets.cli`. В `planner` и `analyst`
+замените прежние серверы `jira` и `confluence` на `atlassian`, а их наборы
+инструментов — на `mcp-atlassian`. После настройки запустите проверки.
+
+```sh
+hermes -p planner mcp test atlassian
+hermes -p analyst mcp test atlassian
+hermes -p devops config set mcp_servers.grafana.enabled true
+hermes -p devops mcp test grafana
+hermes -p developer mcp test elasticsearch
+hermes -p devops mcp test elasticsearch
+hermes -p developer mcp test tarantool
+```
+
+В новой сессии проверьте чтение доступной задачи Jira и страницы Confluence,
+а также поиск известного дашборда Grafana и короткую выборку логов стенда
+через `elasticsearch`.
+
 ## Разработка в Codex CLI
 
 Запустите `codex` из корня репозитория. При первом открытии подтвердите доверие

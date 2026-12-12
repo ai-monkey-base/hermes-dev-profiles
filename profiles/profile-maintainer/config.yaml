@@ -9,6 +9,14 @@ providers:
       - VIP-EVC-DeepSeek-V4.1-Flash
 
 
+  alfagen-continue-dev:
+    name: AlfaGen Continue Dev
+    api: https://alfagen.moscow.alfaintra.net/continue-dev
+    key_env: ALFAGEN_API_KEY
+    transport: chat_completions
+    discover_models: true
+    models:
+      - VIP-DRCBS-model
 plugins:
   enabled: [hermes-workflows]
 platform_toolsets:

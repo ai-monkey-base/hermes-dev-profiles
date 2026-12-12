@@ -8,10 +8,53 @@ providers:
     models:
       - VIP-EVC-DeepSeek-V4.1-Flash
 
+  alfagen-continue-dev:
+    name: AlfaGen Continue Dev
+    api: https://alfagen.moscow.alfaintra.net/continue-dev
+    key_env: ALFAGEN_API_KEY
+    transport: chat_completions
+    discover_models: true
+    models:
+      - VIP-DRCBS-model
 plugins:
   enabled: [hermes-workflows, p1-delivery]
 platform_toolsets:
-  cli: [p1-delivery, skills]
+  cli: [p1-delivery, skills, mcp-grafana, mcp-elasticsearch]
+mcp_servers:
+  elasticsearch:
+    enabled: true
+    command: uvx
+    args: ["--with", "mcp<2", "kibana-mcp@0.1.1"]
+    connect_timeout: 60
+    timeout: 120
+    env:
+      KIBANA_URL: "${KIBANA_URL}"
+      KIBANA_USERNAME: "${KIBANA_USERNAME}"
+      KIBANA_PASSWORD: "${KIBANA_PASSWORD}"
+      KIBANA_SSL_VERIFY: "true"
+    tools:
+      include:
+        - kibana_list_indices
+        - kibana_search_logs
+        - kibana_aggregate_logs
+        - kibana_list_dashboards
+        - kibana_get_dashboard
+      prompts: false
+      resources: false
+  grafana:
+    enabled: false
+    command: uvx
+    args: ["mcp-grafana==2.7.0", -t, stdio, --disable-write]
+    connect_timeout: 60
+    env:
+      GRAFANA_URL: "${GRAFANA_URL}"
+      GRAFANA_SERVICE_ACCOUNT_TOKEN: "${GRAFANA_SERVICE_ACCOUNT_TOKEN}"
+    tools:
+      include: [search_dashboards, get_dashboard_summary, list_datasources, query_prometheus]
+      prompts: false
+      resources: false
+
+
 skills:
   project_discovery: true
   write_approval: true
