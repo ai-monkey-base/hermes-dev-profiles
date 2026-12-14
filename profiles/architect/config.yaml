@@ -1,5 +1,5 @@
 platform_toolsets:
-  cli: [file, skills]
+  cli: [file, skills, clarify]
 skills:
   project_discovery: true
   write_approval: true

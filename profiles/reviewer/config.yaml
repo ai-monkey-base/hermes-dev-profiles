@@ -9,7 +9,7 @@ providers:
       - VIP-EVC-DeepSeek-V4.1-Flash
 
 platform_toolsets:
-  cli: [terminal, file, skills]
+  cli: [terminal, file, skills, clarify]
 skills:
   write_approval: true
   project_discovery: true

@@ -11,7 +11,7 @@ providers:
 plugins:
   enabled: [hermes-workflows]
 platform_toolsets:
-  cli: [skills]
+  cli: [skills, clarify]
 skills:
   project_discovery: true
   write_approval: true
