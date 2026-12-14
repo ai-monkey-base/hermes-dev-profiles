@@ -9,7 +9,7 @@ providers:
       - VIP-EVC-DeepSeek-V4.1-Flash
 
 platform_toolsets:
-  cli: [kanban, skills]
+  cli: [kanban, skills, clarify]
   acp: [kanban, skills]
   desktop: [kanban, skills]
 skills:
