@@ -1,4 +1,4 @@
-"""Capture or verify the reviewed files in a local Kanban checkout."""
+"""Capture review evidence and verify local Kanban candidates."""
 
 import argparse
 import hashlib
@@ -10,6 +10,9 @@ import stat
 import subprocess
 import sys
 import time
+
+
+COMMIT = re.compile(r"[a-f0-9]{40}|[a-f0-9]{64}")
 
 
 def git(root, *args):
@@ -104,7 +107,7 @@ def capture(checkout, paths):
     if root != Path(top).resolve():
         raise ValueError("Use the Git checkout root.")
     head = git(root, "rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
-    if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", head):
+    if not COMMIT.fullmatch(head):
         raise ValueError("Cannot confirm Git HEAD.")
     scope = set(names)
     deadline = time.monotonic() + 30
@@ -124,17 +127,49 @@ def capture(checkout, paths):
     return proof
 
 
-def verify(checkout, expected):
+def delivery_paths(checkout, base_sha, commit_sha, inputs):
+    for sha in (base_sha, commit_sha):
+        if (not isinstance(sha, str) or not COMMIT.fullmatch(sha)
+                or git(checkout, "rev-parse", "--verify", f"{sha}^{{commit}}").decode().strip() != sha):
+            raise ValueError("Delivery requires full Git commit SHAs for the base and candidate.")
+    changed = git(checkout, "diff", "--no-ext-diff", "--no-renames", "--ignore-submodules=none",
+                  "--name-only", "-z", base_sha, commit_sha, "--")
+    return reviewed_paths([os.fsdecode(name) for name in changed.split(b"\0") if name] + list(inputs))
+
+
+def capture_delivery(checkout, base_sha, commit_sha, inputs):
+    proof = capture(checkout, delivery_paths(checkout, base_sha, commit_sha, inputs))
+    if proof.get("commit_sha") != commit_sha:
+        raise ValueError("Delivery requires a clean checkout at the candidate commit.")
+    proof["base_sha"] = base_sha
+    return proof
+
+
+def verify(checkout, expected, delivery=None, inputs=()):
     if not isinstance(expected, dict) or not isinstance(expected.get("files"), dict):
         raise ValueError("Supply the review's qa_candidate JSON.")
     if not Path(checkout).is_absolute() or str(Path(checkout).resolve(strict=True)) != expected.get("workspace"):
         raise ValueError("QA checkout differs from the reviewed checkout.")
+    if delivery is None and "base_sha" in expected:
+        delivery = expected["base_sha"], expected.get("commit_sha")
+    if delivery is not None:
+        base_sha, commit_sha = delivery
+        if (expected.get("base_sha"), expected.get("commit_sha")) != delivery:
+            raise ValueError("Approval does not identify the expected delivery range.")
+        required = delivery_paths(checkout, base_sha, commit_sha, inputs)
+        missing = [path for path in required if path not in expected["files"]]
+        if missing:
+            raise ValueError("Approval omits delivery paths: " + ", ".join(missing))
     current = capture(checkout, list(expected["files"]))
     if current["head"] != expected.get("head"):
         raise ValueError("Git HEAD differs from the reviewed candidate.")
     for name, value in current["files"].items():
         if value != expected["files"][name]:
             raise ValueError(f"Reviewed file changed: {name}. Obtain a new review approval.")
+    if delivery is not None:
+        if current.get("commit_sha") != commit_sha:
+            raise ValueError("Delivery requires a clean checkout at the candidate commit.")
+        current["base_sha"] = base_sha
     if "commit_sha" not in expected:
         current.pop("commit_sha", None)
     if current != expected:
@@ -142,28 +177,73 @@ def verify(checkout, expected):
     return current
 
 
-def verify_review(checkout, expected, board, task_id, review_run_id):
+def read_card(board, task_id):
     try:
         output = subprocess.check_output(
             ["hermes", "kanban", "--board", board, "show", task_id, "--json"],
             stderr=subprocess.DEVNULL, timeout=15,
         )
-        state = json.loads(output)
+        return json.loads(output)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        raise ValueError(f"Cannot read the current review of {task_id}.") from error
+        raise ValueError(f"Cannot read Kanban card {task_id}.") from error
+
+
+def current_review(checkout, task_id, state):
     task = state["task"]
     runs = state["runs"]
     if task["id"] != task_id or task["status"] != "done" or not runs:
         raise ValueError(f"{task_id} has no current completed review.")
     latest = runs[-1]
     metadata = latest.get("metadata") or {}
-    if (latest["id"] != review_run_id or latest["profile"] != "reviewer"
+    if (latest["profile"] != "reviewer"
             or latest["outcome"] != "completed" or metadata.get("review_outcome") != "approved"):
-        raise ValueError(f"The current approval of {task_id} changed. Run QA for the current review.")
+        raise ValueError(f"{task_id} has no current approval by a reviewer.")
     if (task["workspace_kind"] != "dir" or task["workspace_path"] != checkout
-            or metadata.get("workspace") != checkout or metadata.get("qa_candidate") != expected):
+            or metadata.get("workspace") != checkout):
+        raise ValueError(f"The approved checkout of {task_id} differs from the verification checkout.")
+    return latest
+
+
+def verify_review(checkout, expected, board, task_id, review_run_id, delivery=None, inputs=()):
+    latest = current_review(checkout, task_id, read_card(board, task_id))
+    if latest["id"] != review_run_id:
+        raise ValueError(f"The current approval of {task_id} changed. Run QA for the current review.")
+    if (latest.get("metadata") or {}).get("qa_candidate") != expected:
         raise ValueError(f"The approved candidate of {task_id} differs from the pre-test evidence.")
-    return verify(checkout, expected)
+    return verify(checkout, expected, delivery, inputs)
+
+
+def current_qa(checkout, review_id, qa_id, state):
+    task, runs = state["task"], state["runs"]
+    if task["id"] != qa_id or task["status"] != "done" or not runs:
+        raise ValueError(f"{qa_id} has no current passed QA.")
+    latest = runs[-1]
+    if (latest["profile"] != "tester" or latest["outcome"] != "completed"
+            or (latest.get("metadata") or {}).get("test_outcome") != "passed"):
+        raise ValueError(f"{qa_id} has no current passed QA by a tester.")
+    if review_id not in state["parents"]:
+        raise ValueError(f"QA card {qa_id} requires review parent {review_id}.")
+    if task["workspace_kind"] != "dir" or task["workspace_path"] != checkout:
+        raise ValueError(f"The QA checkout of {qa_id} differs from the verification checkout.")
+    return latest
+
+
+def verify_delivery(checkout, board, review_id, qa_id, base_sha, commit_sha, inputs):
+    review = current_review(checkout, review_id, read_card(board, review_id))
+    qa = current_qa(checkout, review_id, qa_id, read_card(board, qa_id))
+    proof = review["metadata"].get("qa_candidate")
+    metadata = qa["metadata"]
+    if metadata.get("review_run_id") != review["id"]:
+        raise ValueError(f"QA card {qa_id} refers to a different review run.")
+    if metadata.get("commit_sha") != commit_sha or metadata.get("qa_candidate") != proof:
+        raise ValueError(f"QA card {qa_id} tested a different candidate.")
+    verify(checkout, proof, (base_sha, commit_sha), inputs)
+    if (current_review(checkout, review_id, read_card(board, review_id)) != review
+            or current_qa(checkout, review_id, qa_id, read_card(board, qa_id)) != qa):
+        raise ValueError("Review or QA changed during delivery verification.")
+    return {"workspace": checkout, "board": board, "base_sha": base_sha, "commit_sha": commit_sha,
+            "review_task_id": review_id, "review_run_id": review["id"],
+            "qa_task_id": qa_id, "qa_run_id": qa["id"]}
 
 
 def main():
@@ -172,6 +252,11 @@ def main():
     record = modes.add_parser("capture", help="Print evidence for the given reviewed files.")
     record.add_argument("checkout")
     record.add_argument("files", nargs="+")
+    full = modes.add_parser("capture-delivery", help="Capture the full diff of a clean candidate.")
+    full.add_argument("checkout")
+    full.add_argument("base_sha")
+    full.add_argument("commit_sha")
+    full.add_argument("files", nargs="*")
     check = modes.add_parser("verify", help="Check the checkout against evidence supplied on stdin.")
     check.add_argument("checkout")
     review = modes.add_parser("verify-review", help="Check the current Kanban approval and the local checkout.")
@@ -179,14 +264,33 @@ def main():
     review.add_argument("board")
     review.add_argument("task_id")
     review.add_argument("review_run_id", type=int)
+    review.add_argument("--delivery", nargs=2, metavar=("BASE_SHA", "COMMIT_SHA"))
+    review.add_argument("--input", dest="inputs", action="append", default=[])
+    final = modes.add_parser("verify-delivery", help="Verify current review and QA for the full diff.")
+    final.add_argument("checkout")
+    final.add_argument("board")
+    final.add_argument("review_id")
+    final.add_argument("qa_id")
+    final.add_argument("base_sha")
+    final.add_argument("commit_sha")
+    final.add_argument("--input", dest="inputs", action="append", default=[])
     args = parser.parse_args()
     try:
         if args.mode == "capture":
             proof = capture(args.checkout, args.files)
+        elif args.mode == "capture-delivery":
+            proof = capture_delivery(args.checkout, args.base_sha, args.commit_sha, args.files)
         elif args.mode == "verify":
             proof = verify(args.checkout, json.load(sys.stdin))
+        elif args.mode == "verify-review":
+            delivery = tuple(args.delivery) if args.delivery else None
+            if args.inputs and delivery is None:
+                raise ValueError("Use --input with --delivery.")
+            proof = verify_review(args.checkout, json.load(sys.stdin), args.board, args.task_id,
+                                  args.review_run_id, delivery, args.inputs)
         else:
-            proof = verify_review(args.checkout, json.load(sys.stdin), args.board, args.task_id, args.review_run_id)
+            proof = verify_delivery(args.checkout, args.board, args.review_id, args.qa_id,
+                                    args.base_sha, args.commit_sha, args.inputs)
         print(json.dumps(proof, sort_keys=True))
         return 0
     except (ValueError, OSError, RuntimeError, KeyError, TypeError) as error:

@@ -137,5 +137,126 @@ class LocalQAEvidence(unittest.TestCase):
         self.assertIn("Reviewed file changed: link", result.stderr)
 
 
+    def combined_candidate(self):
+        base = self.git("rev-parse", "HEAD")
+        self.path.rename(self.root / "renamed script.sh")
+        (self.root / "added.txt").write_text("new\n")
+        self.git("add", "--all")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "-qm", "Combined candidate")
+        return base, self.git("rev-parse", "HEAD")
+
+    def capture_delivery(self, base, candidate):
+        result = self.command(REVIEWER, "capture-delivery", base, candidate, ".gitattributes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def delivery_states(self, proof, candidate):
+        task = {"status": "done", "workspace_kind": "dir", "workspace_path": str(self.root)}
+        review = {"id": 19, "profile": "reviewer", "outcome": "completed", "metadata": {
+            "review_outcome": "approved", "workspace": str(self.root), "qa_candidate": proof,
+        }}
+        qa = {"id": 23, "profile": "tester", "outcome": "completed", "metadata": {
+            "test_outcome": "passed", "review_run_id": 19, "commit_sha": candidate,
+            "qa_candidate": proof,
+        }}
+        return ({"task": {**task, "id": "t_review"}, "runs": [review]},
+                {"task": {**task, "id": "t_qa"}, "runs": [qa], "parents": ["t_review"]})
+
+    def combined_command(self, operation, args, states, proof=None):
+        with tempfile.TemporaryDirectory() as external:
+            for state in states:
+                (Path(external) / f"{state['task']['id']}.json").write_text(json.dumps(state))
+            cli = Path(external) / "hermes"
+            cli.write_text('#!/bin/sh\ncat "$QA_TEST_CARDS/$5.json"\n')
+            cli.chmod(0o700)
+            env = {**os.environ, "PATH": external + os.pathsep + os.environ["PATH"],
+                   "QA_TEST_CARDS": external}
+            return subprocess.run([sys.executable, "-B", TESTER, operation, str(self.root), *args],
+                                  input=json.dumps(proof) if proof is not None else None,
+                                  env=env, capture_output=True, text=True, timeout=15)
+
+    def verify_delivery(self, base, candidate, states):
+        return self.combined_command("verify-delivery", (
+            "default", "t_review", "t_qa", base, candidate, "--input", ".gitattributes",
+        ), states)
+
+    def test_delivery_captures_the_full_diff_including_the_old_name_and_check_input(self):
+        base, candidate = self.combined_candidate()
+        proof = self.capture_delivery(base, candidate)
+        self.assertEqual(proof["base_sha"], base)
+        self.assertEqual(proof["commit_sha"], candidate)
+        self.assertEqual(set(proof["files"]), {
+            self.name, "renamed script.sh", "added.txt", ".gitattributes",
+        })
+        self.assertEqual(proof["files"][self.name], ["absent"])
+
+    def test_delivery_requires_a_clean_checkout_at_the_requested_commit(self):
+        base, candidate = self.combined_candidate()
+        (self.root / "added.txt").write_text("dirty\n")
+        result = self.command(REVIEWER, "capture-delivery", base, candidate)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("clean checkout", result.stderr)
+
+    def test_delivery_accepts_current_independent_review_and_qa_on_the_same_commit(self):
+        base, candidate = self.combined_candidate()
+        proof = self.capture_delivery(base, candidate)
+        states = self.delivery_states(proof, candidate)
+        preflight = self.combined_command("verify-review", (
+            "default", "t_review", "19", "--delivery", base, candidate, "--input", ".gitattributes",
+        ), states, proof=proof)
+        self.assertEqual(preflight.returncode, 0, preflight.stderr)
+        result = self.verify_delivery(base, candidate, states)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual((receipt["commit_sha"], receipt["review_run_id"], receipt["qa_run_id"]),
+                         (candidate, 19, 23))
+
+    def test_delivery_refuses_an_approval_of_only_part_of_the_diff_or_missing_test_inputs(self):
+        base, candidate = self.combined_candidate()
+        for name in (self.name, ".gitattributes"):
+            with self.subTest(path=name):
+                proof = self.capture_delivery(base, candidate)
+                del proof["files"][name]
+                result = self.verify_delivery(base, candidate, self.delivery_states(proof, candidate))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name, result.stderr)
+
+    def test_delivery_refuses_wrong_or_missing_verdicts_and_stale_review_run(self):
+        base, candidate = self.combined_candidate()
+        proof = self.capture_delivery(base, candidate)
+        for scenario, expected in (
+            ("developer completion", "current approval"), ("archived review", "completed review"),
+            ("other SHA", "candidate"), ("failed QA", "passed QA"),
+            ("unlinked QA", "parent"), ("new approval", "review run"),
+        ):
+            with self.subTest(scenario=scenario):
+                review, qa = self.delivery_states(proof, candidate)
+                if scenario == "developer completion":
+                    review["runs"][-1]["profile"] = "developer"
+                elif scenario == "archived review":
+                    review["task"]["status"] = "archived"
+                elif scenario == "other SHA":
+                    qa["runs"][-1]["metadata"]["commit_sha"] = base
+                elif scenario == "failed QA":
+                    qa["runs"][-1]["metadata"]["test_outcome"] = "failed"
+                elif scenario == "unlinked QA":
+                    qa["parents"] = ["t_other"]
+                else:
+                    review["runs"].append({**review["runs"][-1], "id": 20})
+                result = self.verify_delivery(base, candidate, (review, qa))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+
+    def test_pre_test_delivery_review_refuses_a_legacy_partial_proof(self):
+        base, candidate = self.combined_candidate()
+        proof = self.capture("renamed script.sh")
+        result = self.combined_command("verify-review", (
+            "default", "t_review", "19", "--delivery", base, candidate,
+        ), self.delivery_states(proof, candidate), proof=proof)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("expected delivery range", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
