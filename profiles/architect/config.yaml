@@ -13,6 +13,15 @@ providers:
     discover_models: true
     models:
       - VIP-EVC-DeepSeek-V4.1-Flash
+  alfagen-continue-dev:
+    name: AlfaGen Continue Dev
+    api: https://alfagen.moscow.alfaintra.net/continue-dev
+    key_env: ALFAGEN_API_KEY
+    transport: chat_completions
+    discover_models: true
+    models:
+      - VIP-DRCBS-model
+
 
 # AlfaGen отвечает только на запросы с явным полем stream: без него HTTP 400
 # «Failed to read HTTP message». Потоковый режим обязателен для вспомогательных
